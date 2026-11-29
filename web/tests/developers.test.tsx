@@ -13,10 +13,11 @@ afterEach(cleanup);
 
 describe('/developers matches the MCP server (v4 R37)', () => {
   it('lists exactly the tools, the prompt and the limit the api serves', () => {
-    // adapter.py lists the ten in MCP_TOOL_NAMES order: the read-only results, then the handoffs.
+    // adapter.py lists the twelve in MCP_TOOL_NAMES order: the read-only results, the handoffs,
+    // and the two enquiry tools (4.1b) before notifyMe.
     const adapter = source('adapter.py');
     const names = MCP_TOOLS.map((t) => t.name);
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(12);
     for (const name of names) expect(adapter).toContain(`"${name}"`);
     const alias: Record<string, string> = {
       SEARCH: 'searchPackages',
@@ -26,7 +27,15 @@ describe('/developers matches the MCP server (v4 R37)', () => {
     const readOnly = [...body.matchAll(/"(\w+)"|\b([A-Z]{4,})\b/g)].map(
       (m) => m[1] ?? alias[m[2] ?? ''] ?? '',
     );
-    expect(names).toEqual([...readOnly, 'startBooking', 'startEnquiry', 'notifyMe']);
+    expect(names).toEqual([
+      ...readOnly,
+      'startBooking',
+      'startEnquiry',
+      'previewEnquiry',
+      'confirmEnquiry',
+      'notifyMe',
+    ]);
+    expect(adapter).toContain('PREVIEW, CONFIRM = "previewEnquiry", "confirmEnquiry"');
     expect(source('prompts.py')).toContain(`PLAN_A_TRIP = "${MCP_PROMPT.name}"`);
     expect(source('server.py')).toMatch(new RegExp(`^MCP_LIMIT = ${MCP_LIMIT}\\b`, 'm'));
     expect(source('server.py')).toContain('PATH = "/mcp"');
@@ -39,7 +48,8 @@ describe('/developers matches the MCP server (v4 R37)', () => {
     for (const tool of MCP_TOOLS) expect(screen.getByText(tool.name)).toBeTruthy();
     expect(screen.getByText(MCP_PROMPT.name)).toBeTruthy();
     for (const client of MCP_CLIENTS) expect(screen.getByText(client.name)).toBeTruthy();
-    expect(screen.getByText(/No contact details or payments go through MCP/)).toBeTruthy();
+    expect(screen.getByText(/No payments go through MCP/)).toBeTruthy();
+    expect(screen.getByText(/creates nothing except an enquiry you/)).toBeTruthy();
     expect(screen.getByText(new RegExp(`${MCP_LIMIT} requests an hour`))).toBeTruthy();
   });
 

@@ -82,7 +82,7 @@ flowchart LR
 
 ## Use it from your own AI assistant (v4, MCP)
 
-Ten read-only tools over the same catalogue the concierge uses are served as a remote [MCP](https://modelcontextprotocol.io) server, so Claude, ChatGPT, Cursor or any MCP client can plan a Tripsmith trip:
+Twelve tools over the same catalogue the concierge uses are served as a remote [MCP](https://modelcontextprotocol.io) server, so Claude, ChatGPT, Cursor or any MCP client can plan a Tripsmith trip and send an enquiry the customer confirms:
 
 ```
 https://tripsmith-api.virajdomadia.com/mcp
@@ -90,7 +90,7 @@ https://tripsmith-api.virajdomadia.com/mcp
 
 <!-- v4 R37: the 30-second Claude Desktop GIF ("plan 3 days in Goa" → real packages → a booking link that opens Tripsmith) goes here once recorded on production. -->
 
-- **Tools** (all ten are marked read-only; plus the `plan-a-trip` prompt). Setup for each client is on [/developers](https://tripsmith.virajdomadia.com/developers).
+- **Tools** (eleven are marked read-only, `confirmEnquiry` is not; plus the `plan-a-trip` prompt). Setup for each client is on [/developers](https://tripsmith.virajdomadia.com/developers).
 
   | Tool | What it does |
   |---|---|
@@ -103,15 +103,18 @@ https://tripsmith-api.virajdomadia.com/mcp
   | `quotePrice` | Exact total for a date and group (nothing is held) |
   | `startBooking` | Link that opens the Book-now sheet pre-filled |
   | `startEnquiry` | Link to the enquiry form with month and party filled in |
+  | `previewEnquiry` | Checks an enquiry as the site's form does and returns a summary (phone and email masked) and a 5-minute code. Sends nothing |
+  | `confirmEnquiry` | Sends that enquiry, after the customer agrees to the exact summary. Emails Tripsmith and the customer |
   | `notifyMe` | Link to leave an email for a sold-out date or new dates |
 
 - **Connect it:**
   - **Claude:** Settings → Connectors → Add custom connector → `https://tripsmith-api.virajdomadia.com/mcp`. *Verify by hand after deploy.*
   - **ChatGPT:** Settings → Apps & Connectors → Advanced → Developer mode → Create → the same URL, authentication "No authentication". *Verify by hand after deploy.*
 - **An adapter, not a second backend.** Every tool runs the chat's own `run_tool` (`api/app/services/mcp/adapter.py`), so prices, seats and rules are the site's. Parity tests compare MCP results with the chat's.
-- **It hands over, it never acts.** `startBooking`, `startEnquiry` and `notifyMe` return links to the site's own booking sheet, enquiry form and alert form; the other seven only read. The public MCP creates nothing: nothing is paid, held, saved or sent through it, and no contact details travel in a link.
+- **It hands over; its one write is an enquiry the customer confirms.** `startBooking`, `startEnquiry` and `notifyMe` return links to the site's own booking sheet, enquiry form and alert form; seven tools only read. The public MCP creates nothing except an enquiry the customer confirms in their assistant: `previewEnquiry` checks it and parks it for 5 minutes under a one-time code, `confirmEnquiry` sends it only with the exact summary the customer saw (the client shows that summary in its approval prompt), through the site's own `submit_enquiry` (same validation, 60-second duplicate check, owner and customer emails, itinerary PDF). Nothing is paid or held, and no contact details travel in a link, a log or a tool result.
+- **Abuse limits for the one write** (all fail closed): per phone and per email 3 enquiries a day, per package 20 an hour, all assistant enquiries 30 an hour, previews 10 an hour per phone and per email. Limiter keys hold a keyed hash, never the phone or email. The server can't prove a human clicked yes; the client's approval prompt and these limits are the guard (docs/12).
 - **Limits that fail closed.** 300 requests an hour per address. If the limiter (Upstash) is down, MCP refuses instead of running unlimited; the site itself still fails open.
-- **Logged, without personal data.** One `mcp_requests` row per request, with phone numbers and emails removed from the inputs and a keyed hash of the address.
+- **Logged, without personal data.** One `mcp_requests` row per request, with phone numbers and emails removed from the inputs (the enquiry tools' name, phone and email replaced outright, the confirm code never stored) and a keyed hash of the address.
 - **Tested with a real client.** The SDK's own client, in both the legacy `initialize` and the 2026-07-28 modes, drives a uvicorn server in CI (`api/scripts/mcp_smoke.py`) and the live api after every production deploy.
 
 ## Stack

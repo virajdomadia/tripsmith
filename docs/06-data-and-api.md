@@ -195,7 +195,7 @@ Indexes: `(departure_id, status)`, `(user_id, created_at desc)`, `(status, hold_
 
 ### A7b. MCP — v4
 
-**`mcp_requests`** — id, client_name text null, client_version text null, user_agent text null (these three as reported by the caller: diagnostic only, never trusted), method text (`tools/call` | `resources/read` | `prompts/get`), name text (tool/resource/prompt), args jsonb (PII-stripped), latency_ms integer, ok boolean, error text null, ip_hash text, created_at. Index `(created_at desc)`, `(name, created_at)`.
+**`mcp_requests`** — id, client_name text null, client_version text null, user_agent text null (these three as reported by the caller: diagnostic only, never trusted), method text (`tools/call` | `resources/read` | `prompts/get`), name text (tool/resource/prompt), args jsonb (PII-stripped; 4.1b: a `name`, `phone` or `email` key is stored as `"[removed]"` and `confirmCode` is dropped), latency_ms integer, ok boolean, error text null, ip_hash text, created_at. Index `(created_at desc)`, `(name, created_at)`.
 
 ### A8. Add-on tables
 
@@ -458,11 +458,13 @@ package = define_package(
 | tool | `checkAvailability` | `run_tool("checkAvailability")`, unchanged |
 | tool | `startBooking` | `run_tool("startBooking")` with `url` made absolute (`WEB_URL` + path). A handoff link: no hold, no payment |
 | tool | `startEnquiry` | runs `createEnquiry`, returns a link to the site's enquiry form (`/packages/{slug}/enquire` or `/contact#enquire`, with `travelMonth`, `adults`, `children`) and the redacted `summary`. A handoff link: **creates no enquiry** |
+| tool (4.1b) | `previewEnquiry` | `services/assistant_enquiry.preview_enquiry`: the `POST /enquiries` body without `website`, `conversationId` and the `chat-handoff` type; validated as the site does (same field errors). Returns a plain summary (phone and email masked), `confirmCode` and `expiresInSeconds: 300`. Stores the args in Upstash under `mcp-enq:<sha256(code)>` for 300 s; **sends nothing** |
+| tool (4.1b) | `confirmEnquiry` | `{confirmCode, summary}` → `services/assistant_enquiry.confirm_enquiry`: takes the stored args once (GET+DEL), refuses unless `summary` is the stored one exactly, counts the send limits, then `submit_enquiry()` with `user_agent = "mcp:<client>"`. Returns `ref`, the summary and what happens next. **The public MCP's one write** |
 | tool (stretch, auth) | `myBookings`, `getVoucher` | v2 `listMyBookings`, voucher URL (signed, 10 min) |
 | prompt | `plan-a-trip` | args destination?, month?, budget?, party? (strings, each ≤ 120 chars after redaction; unknown args refused). One user message. Counts against the limit; logged as `prompts/get` |
 | resource (optional) | `tripsmith://packages`, `.../packages/{slug}`, `.../destinations/{slug}` | needs the new `catalog/markdown.py` renderer; live packages only |
 
-Never exposed: payment, seat holds, lead creation, catalogue writes.
+Never exposed: payment, seat holds, catalogue writes, and lead creation other than an enquiry the customer confirms (4.1b). The public MCP creates nothing except an enquiry the customer confirms in their assistant.
 
 Every served call is logged to `mcp_requests` (a refused one is not). Rate limit: `mcp:{ip}` at most 60 / hour on the server-derived IP, failing closed if Redis is down. Errors: MCP tool error content with a short message; pydantic issues summarised, never raw.
 

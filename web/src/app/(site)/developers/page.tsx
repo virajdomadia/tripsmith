@@ -23,7 +23,7 @@ export default function DevelopersPage() {
       <PageHead
         crumb="Developers"
         title="Plan a Tripsmith trip from your AI assistant"
-        lede="Our MCP server lets Claude, ChatGPT, Cursor or any MCP client search our packages, check real dates and seats, and hand you a link to book or enquire on this site."
+        lede="Our MCP server lets Claude, ChatGPT, Cursor or any MCP client search our packages, check real dates and seats, hand you a link to book on this site, and send us an enquiry once you approve it."
       />
 
       <section className="mt-8 max-w-[70ch]" aria-labelledby="url">
@@ -77,8 +77,10 @@ export default function DevelopersPage() {
           </div>
         </dl>
         <p className="mt-4 text-ink2">
-          It reads the catalogue and hands you over: nothing is booked, paid, held or sent through
-          it. Booking and enquiries happen on this site, with the same prices and seats.
+          It reads the catalogue and hands you over. It creates nothing except an enquiry you
+          confirm in your assistant: you see the summary first, and it is sent only after you say
+          yes. Nothing is booked, paid or held through it; booking happens on this site, with the
+          same prices and seats.
         </p>
       </section>
 
@@ -92,13 +94,14 @@ export default function DevelopersPage() {
             server says to try again later.
           </li>
           <li>
-            No contact details or payments go through MCP. You type your name and phone on this
-            site, never into a link.
+            No payments go through MCP. Your name, phone and email go through it only to send an
+            enquiry you confirm, never into a link, and the summary shows them masked. Each phone
+            number and email can send a few enquiries a day.
           </li>
           <li>
-            Each request is logged for abuse and debugging: the tool, its inputs with any phone
-            number or email removed, and a one-way hash of your connection’s address, never the
-            address itself.
+            Each request is logged for abuse and debugging: the tool, its inputs with your name,
+            phone number and email removed, and a one-way hash of your connection’s address, never
+            the address itself.
           </li>
         </ul>
         <p className="mt-4 text-mute">

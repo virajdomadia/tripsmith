@@ -49,6 +49,14 @@ export const MCP_TOOLS = [
     does: 'Returns a link to our enquiry form with the month and group filled in, to talk to us.',
   },
   {
+    name: 'previewEnquiry',
+    does: 'Checks an enquiry as our form does and shows you a summary, with your phone and email masked. Nothing is sent yet.',
+  },
+  {
+    name: 'confirmEnquiry',
+    does: 'Sends that enquiry once you agree to the exact summary. We email you a confirmation and get back to you.',
+  },
+  {
     name: 'notifyMe',
     does: 'Returns a link to leave your email for a sold-out date or new dates. Nothing is sent by the tool.',
   },

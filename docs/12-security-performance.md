@@ -980,3 +980,26 @@ The review (`reviews/2026-11-27/tripsmith-code-security.md`) found 1 Critical, 3
 | L7 | HSTS weaker on the custom domains than this doc said | Doc corrected (HSTS row). **Needs Viraj:** `includeSubDomains; preload` is an apex-domain decision. |
 | L8 | Main went red on fixed test dates | Main was green again after #173 (relative dates). A weekly scheduled CI run now catches date drift before a merge. |
 
+
+## v4 4.1b — the public MCP's one write: an enquiry the customer confirms (2026-11-28)
+
+The public MCP creates nothing except an enquiry the customer confirms in their assistant.
+`previewEnquiry` checks the enquiry exactly as `POST /enquiries` does and parks the raw arguments
+in Upstash under `mcp-enq:<sha256(code)>` for 300 s; `confirmEnquiry` takes them once (GET+DEL),
+refuses unless the `summary` argument equals the stored summary exactly, counts the send limits
+and calls the site's own `submit_enquiry()` (same validation, 60-second duplicate check, owner and
+customer emails, itinerary PDF). All of it lives in `services/assistant_enquiry.py`; `services/mcp/`
+only shapes results.
+
+| Guard | How |
+|---|---|
+| A model sending on its own | The confirm needs the exact summary the preview returned; the summary is an argument, so ChatGPT and Claude show it in their approval prompt. A wrong or reused code, an expired one and a changed summary all get one message that says nothing about which. A taken code is used up even when the confirm is then refused. |
+| An email cannon | Send limits, counted at confirm: 3 a day per phone, 3 a day per email, 20 an hour per package, 30 an hour for all assistant enquiries together. Preview limits: 10 an hour per phone and per email, on top of the per-call `mcp:{ip}` (300/h) and `mcp:all` (3,000/h). One refusal message for every send limit, never naming which, so it can't confirm that a phone or email was used. |
+| Contact details leaking | The summary masks them (`phone ending 3210`, `p***@gmail.com`). Limiter keys use a keyed hash (`hash_ip` with the session secret), never the value. `mcp_requests` stores `"[removed]"` for `name`, `phone` and `email` and never stores `confirmCode`. Logs name refusals by kind only. The full values live only in the Upstash value (≤ 300 s) and the enquiry row. |
+| Outages | Fail closed: a degraded limiter or an unreachable pending store refuses with the site's enquiry form URL (`/contact#enquire`); the per-call refusal (`LIMITER_DOWN`) carries the same link. |
+| Ruling | The design said send limits are checked at preview and confirm. The limiter has no check-without-count, so they are counted at confirm only; preview has its own limits. Cost: a customer over a send limit learns it at confirm, not preview. |
+
+**What the server can't prove:** that a human said yes. The client's approval prompt (with the
+summary in it) and the per-contact limits are the guard. The client name in the enquiry's
+`user_agent` (`mcp:<client>`, shown in the admin as "client says") is self-reported; a legacy client
+whose tool calls carry no MCP client info is named by its User-Agent header.
