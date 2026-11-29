@@ -1,9 +1,11 @@
-"""v4 4.0.2 and 4.1: the ten MCP tools, an adapter over the v3 registry (docs/04-technical-design
--v2-v3.md §v4.2; 03-requirements-v4 R34).
+"""v4 4.0.2, 4.1 and 4.1b: the twelve MCP tools, an adapter over the v3 registry
+(docs/04-technical-design-v2-v3.md §v4.2; 03-requirements-v4 R34).
 
 Some read the catalogue; `startBooking`, `startEnquiry` and `notifyMe` hand the customer over to
-the site with a link. Nothing pays, reserves or creates a lead. The
-parity tests pin that every tool runs the chat's own `run_tool`, so MCP holds no business logic.
+the site with a link. `previewEnquiry` and `confirmEnquiry` (4.1b) send an enquiry the customer
+confirms, through `services/assistant_enquiry.py` (tests/test_assistant_enquiry.py). Nothing pays
+or reserves. The parity tests pin that every other tool runs the chat's own `run_tool`, so MCP
+holds no business logic.
 """
 
 import datetime as dt
@@ -18,14 +20,18 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.business import BUSINESS
-from app.models import Departure, Enquiry, Package
+from app.infra.pending import MemoryPendingStore
+from app.models import Departure, Enquiry, McpRequest, Package
 from app.services.ai.tools import TOOLS, ToolContext, run_tool
 from app.services.analytics import ist_today
-from app.services.mcp.adapter import MCP_TOOL_NAMES, absolute_url, enquiry_url
+from app.services.mcp.adapter import CONFIRM_SCHEMA, MCP_TOOL_NAMES, absolute_url, enquiry_url
+from app.services.pdf.service import PdfService
 from scripts.seed import seed
 from tests.settings import fixture_content, make_settings
 from tests.test_catalog import RecordingStore
+from tests.test_email_send import FakeSender
 from tests.test_mcp_server import BASE, booted, mcp_app
+from tests.test_pdf_service import cover_transport
 
 SITE = "https://tripsmith.example"
 NAMES = (
@@ -38,8 +44,11 @@ NAMES = (
     "quotePrice",
     "startBooking",
     "startEnquiry",
+    "previewEnquiry",
+    "confirmEnquiry",
     "notifyMe",
 )
+SEND_TOOLS = ("previewEnquiry", "confirmEnquiry")
 
 
 def client_for(http: object) -> Client:
@@ -49,30 +58,49 @@ def client_for(http: object) -> Client:
 # --- without a database ---------------------------------------------------------------------------
 
 
-async def test_exactly_the_ten_tools_are_listed_with_the_registry_schemas() -> None:
+async def test_exactly_the_twelve_tools_are_listed_with_the_registry_schemas() -> None:
     async with booted(mcp_app()) as http, client_for(http) as client:
         listed = (await client.list_tools()).tools
     tools = {t.name: t for t in listed}
     assert tuple(t.name for t in listed) == NAMES == MCP_TOOL_NAMES
     for name in NAMES:
-        if name != "startEnquiry":
+        if name not in ("startEnquiry", *SEND_TOOLS):
             assert tools[name].input_schema == TOOLS[name].spec.parameters
     # startEnquiry takes what the chat's enquiry handoff takes: trip details, never contacts.
     assert tools["startEnquiry"].input_schema == TOOLS["createEnquiry"].spec.parameters
     assert all(tools[n].description for n in NAMES)
     assert "link" in (tools["startBooking"].description or "")
     assert "link" in (tools["startEnquiry"].description or "")
+    assert "previewEnquiry" in (tools["startEnquiry"].description or "")
+    assert tools["confirmEnquiry"].input_schema == CONFIRM_SCHEMA
 
 
-async def test_every_tool_is_marked_read_only() -> None:
+async def test_write_tool_hints() -> None:
+    """Every tool but confirmEnquiry only reads; confirmEnquiry sends and emails."""
     async with booted(mcp_app()) as http, client_for(http) as client:
         listed = (await client.list_tools()).tools
-    assert len(listed) == 10
+    assert len(listed) == 12
     for tool in listed:
-        assert tool.annotations is not None, tool.name
-        assert tool.annotations.read_only_hint is True, tool.name
-        assert tool.annotations.destructive_hint is False, tool.name
-        assert tool.annotations.open_world_hint is False, tool.name
+        hints = tool.annotations
+        assert hints is not None, tool.name
+        assert hints.destructive_hint is False, tool.name
+        if tool.name == "confirmEnquiry":
+            assert hints.read_only_hint is False
+            assert hints.idempotent_hint is False
+            assert hints.open_world_hint is True
+        else:
+            assert hints.read_only_hint is True, tool.name
+            assert hints.open_world_hint is False, tool.name
+
+
+async def test_preview_schema_hides_honeypot() -> None:
+    async with booted(mcp_app()) as http, client_for(http) as client:
+        listed = (await client.list_tools()).tools
+    schema = next(t for t in listed if t.name == "previewEnquiry").input_schema
+    assert "website" not in schema["properties"] and "conversationId" not in schema["properties"]
+    assert "website" not in schema["required"] and "conversationId" not in schema["required"]
+    assert schema["$defs"]["EnquiryType"]["enum"] == ["standard", "custom", "contact"]
+    assert {"name", "phone", "email", "adults", "type"} <= set(schema["required"])
 
 
 async def test_a_tool_with_no_database_is_an_mcp_tool_error_not_a_crash() -> None:
@@ -403,3 +431,53 @@ async def test_notify_me_slug_only_with_dates_asks_for_the_departure_id(
 
     assert is_error
     assert "departureId" in str(got["error"]) and "still has seats" not in str(got["error"])
+
+
+# --- v4.1b: send an enquiry from inside the assistant ---------------------------------------------
+
+
+@pytest.mark.db
+async def test_preview_then_confirm_sends_one_enquiry_without_echoing_contact(
+    catalog: None, db: AsyncSession, mcp_db_app: FastAPI
+) -> None:
+    """End to end over MCP; the service rules are pinned in tests/test_assistant_enquiry.py."""
+    settings = mcp_db_app.state.settings.model_copy(
+        update={"owner_notify_email": "owner@example.com", "email_from": "hello@tripsmith.in"}
+    )
+    mcp_db_app.state.settings = settings
+    mcp_db_app.state.pending_store = MemoryPendingStore()
+    mcp_db_app.state.email_sender = sender = FakeSender()
+    mcp_db_app.state.pdf = PdfService(None, settings, transport=cover_transport())
+    args = {
+        "type": "standard",
+        "packageSlug": "north-goa-beaches",
+        "name": "Rohan Iyer",
+        "phone": "+91 98450 33221",
+        "email": "rohan.iyer@customer.in",
+        "travelMonth": "2027-01",
+        "adults": 2,
+    }
+    async with booted(mcp_db_app) as http, client_for(http) as client:
+        preview = await client.call_tool("previewEnquiry", args)
+        shown = preview.structured_content or {}
+        assert not preview.is_error, shown
+        assert (await db.execute(select(func.count()).select_from(Enquiry))).scalar_one() == 0
+        confirm = await client.call_tool(
+            "confirmEnquiry",
+            {"confirmCode": shown["confirmCode"], "summary": shown["summary"]},
+        )
+    sent = confirm.structured_content or {}
+    assert not confirm.is_error, sent
+    assert str(sent["ref"]).startswith("TS-") and sent["summary"] == shown["summary"]
+    assert BUSINESS["hours"] in str(sent["next"])
+    for result in (preview, confirm):
+        text = result.content[0].text  # type: ignore[union-attr]
+        assert "9845033221" not in text and "98450 33221" not in text
+        assert "rohan.iyer@" not in text
+    (row,) = (await db.execute(select(Enquiry))).scalars()
+    assert row.ref == sent["ref"] and (row.user_agent or "").startswith("mcp:")
+    assert {m.to for m in sender.sent} == {"owner@example.com", "rohan.iyer@customer.in"}
+    logged = {r.name: r.args for r in (await db.execute(select(McpRequest))).scalars()}
+    assert {logged["previewEnquiry"][k] for k in ("name", "phone", "email")} == {"[removed]"}
+    assert "confirmCode" not in logged["confirmEnquiry"]
+    assert "98450" not in str(logged) and "rohan.iyer@" not in str(logged)

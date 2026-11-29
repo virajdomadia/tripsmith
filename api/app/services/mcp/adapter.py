@@ -1,4 +1,5 @@
-"""v4 4.0.2 and 4.1: the ten MCP tools, a thin adapter over the v3 tool registry (ai/tools.py).
+"""v4 4.0.2, 4.1 and 4.1b: the twelve MCP tools, a thin adapter over the v3 tool registry
+(ai/tools.py) and, for sending an enquiry, over `services/assistant_enquiry.py`.
 
 Every call goes through the chat's own `run_tool`, so validation, catalogue rules and errors are
 the chat's. This module only does what a remote client needs and the chat doesn't:
@@ -13,7 +14,11 @@ the chat's. This module only does what a remote client needs and the chat doesn'
   rule. It creates nothing: the lead is made only when the customer sends that form
   (`POST /enquiries`, with its own limits and emails).
 
-Nothing here pays, holds seats or writes to the database (03-requirements-v4, the boundary).
+4.1b: `previewEnquiry` and `confirmEnquiry` send an enquiry from inside the assistant. Both pass
+straight to `services/assistant_enquiry.py` (validation, limits, the masked summary,
+`submit_enquiry`); this module only shapes their results. The public MCP creates nothing except
+an enquiry the customer confirms in their assistant. Nothing here pays or holds seats
+(03-requirements-v4, the boundary).
 """
 
 from dataclasses import dataclass
@@ -23,7 +28,15 @@ from urllib.parse import urlencode
 from mcp.types import ToolAnnotations
 
 from app.business import BUSINESS
+from app.config import Settings
+from app.errors import ApiError
+from app.infra.email import EmailSender
+from app.infra.pending import PendingStore
+from app.infra.ratelimit import RateLimiter
+from app.schemas.enquiries import EnquiryCreate
 from app.services.ai.tools import TOOLS, ToolContext, run_tool
+from app.services.assistant_enquiry import confirm_enquiry, preview_enquiry
+from app.services.pdf.service import PdfService
 
 SEARCH, AVAILABILITY, BOOKING, ENQUIRY, NOTIFY = (
     "searchPackages",
@@ -32,6 +45,7 @@ SEARCH, AVAILABILITY, BOOKING, ENQUIRY, NOTIFY = (
     "startEnquiry",
     "notifyMe",
 )
+PREVIEW, CONFIRM = "previewEnquiry", "confirmEnquiry"
 
 # The tools that only read: their result goes straight back (URLs made absolute where they link).
 _READ_ONLY_RESULTS = (
@@ -43,10 +57,21 @@ _READ_ONLY_RESULTS = (
     AVAILABILITY,
     "quotePrice",
 )
-MCP_TOOL_NAMES: tuple[str, ...] = (*_READ_ONLY_RESULTS, BOOKING, ENQUIRY, NOTIFY)  # listing order
+MCP_TOOL_NAMES: tuple[str, ...] = (  # listing order
+    *_READ_ONLY_RESULTS,
+    BOOKING,
+    ENQUIRY,
+    PREVIEW,
+    CONFIRM,
+    NOTIFY,
+)
 
-# All ten only read the catalogue or hand over a link: nothing pays, holds, writes or reaches out.
+# Ten only read the catalogue or hand over a link; previewEnquiry only checks and parks the
+# enquiry for five minutes, where nobody sees it. confirmEnquiry is the one write: it emails.
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+SENDS = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True
+)
 
 BOOKING_NEXT = (
     "Give the customer this link: Tripsmith's booking sheet opens with the date and party "
@@ -56,6 +81,15 @@ ENQUIRY_NEXT = (
     "Give the customer this link: Tripsmith's enquiry form opens with the month and party filled "
     "in, and they add their name, phone and a message there (suggest `summary` as the message). "
     "Nothing has been sent yet."
+)
+PREVIEW_NEXT = (
+    "Show the customer this summary word for word. Call confirmEnquiry with the same summary "
+    "only after they say yes in this conversation. The code expires in 5 minutes."
+)
+CONFIRM_NEXT = (
+    "Tell the customer their enquiry is sent, with this ref: a confirmation email went to the "
+    "address in the summary, and Tripsmith gets back to them during working hours "
+    f"({BUSINESS['hours']})."
 )
 NOTIFY_NEXT = (
     "Give the customer this link; they leave their email on Tripsmith's site. "
@@ -83,9 +117,60 @@ _MCP_DESCRIPTIONS = {
         "and sends it; your summary comes back for them to use as the message. Nothing is "
         "sent by this tool. Use when they want to talk to someone, want something that "
         "cannot be booked online, or you cannot help. Never put names, "
-        "phone numbers or emails in the summary."
+        "phone numbers or emails in the summary. To send it from here instead, use "
+        "previewEnquiry."
     ),
 }
+# The two enquiry tools are not chat tools: their own descriptions, schemas and hints.
+_SEND_TOOLS = {
+    PREVIEW: (
+        "Send an enquiry to Tripsmith from here, step 1 of 2. Takes the website enquiry form's "
+        "fields (type, optional packageSlug, name, phone, email, travelMonth, adults, children, "
+        "and per type message, preferredDates, budget in rupees per person, changes) and checks "
+        "them as the site does. Sends nothing: it returns a plain summary, with the phone and "
+        "email masked, and a confirmCode valid for 5 minutes.",
+        READ_ONLY,
+    ),
+    CONFIRM: (
+        "Send an enquiry to Tripsmith, step 2 of 2: sends the enquiry previewEnquiry checked and "
+        "emails Tripsmith and the customer. Call it only after the customer has agreed to the "
+        "exact summary in this conversation, and pass that summary unchanged with its "
+        "confirmCode. A code works once.",
+        SENDS,
+    ),
+}
+CONFIRM_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "confirmCode": {"type": "string", "description": "From previewEnquiry"},
+        "summary": {"type": "string", "description": "previewEnquiry's summary, unchanged"},
+    },
+    "required": ["confirmCode", "summary"],
+}
+
+
+def preview_schema() -> dict[str, Any]:
+    """The site form's own schema without the honeypot, the chat's conversation id and the
+    chat-handoff type: only the site's concierge sends those."""
+    schema = EnquiryCreate.model_json_schema(by_alias=True)
+    for hidden in ("website", "conversationId"):
+        schema["properties"].pop(hidden, None)
+    kinds = schema["$defs"]["EnquiryType"]
+    kinds["enum"] = [k for k in kinds["enum"] if k != "chat-handoff"]
+    return schema
+
+
+@dataclass(frozen=True)
+class WriteDeps:
+    """What the two enquiry tools need beyond the catalogue session."""
+
+    limiter: RateLimiter
+    store: PendingStore
+    settings: Settings
+    sender: EmailSender
+    pdf: PdfService
+    ip: str
+    client_name: str | None
 
 
 @dataclass(frozen=True)
@@ -102,6 +187,11 @@ def tool_list() -> list[McpTool]:
     because the adapter itself wraps its chat-only tool."""
     listed: list[McpTool] = []
     for name in MCP_TOOL_NAMES:
+        if name in _SEND_TOOLS:
+            description, hints = _SEND_TOOLS[name]
+            schema = preview_schema() if name == PREVIEW else CONFIRM_SCHEMA
+            listed.append(McpTool(name, description, schema, hints))
+            continue
         tool = TOOLS[_WRAPPED.get(name, name)]
         if name not in _WRAPPED and "mcp" not in tool.surfaces:
             continue
@@ -140,8 +230,54 @@ def enquiry_url(site_url: str, handoff: dict[str, Any]) -> str:
     return absolute_url(site_url, f"/contact{query}#enquire")
 
 
-async def call(ctx: ToolContext, site_url: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
+async def _send(ctx: ToolContext, name: str, args: dict[str, Any], deps: WriteDeps) -> dict:
+    """previewEnquiry / confirmEnquiry → their result; every refusal is the service's own words."""
+    try:
+        if name == PREVIEW:
+            preview = await preview_enquiry(
+                ctx.db, args, limiter=deps.limiter, store=deps.store, settings=deps.settings
+            )
+            return {
+                "summary": preview.summary,
+                "confirmCode": preview.confirm_code,
+                "expiresInSeconds": preview.expires_in_seconds,
+                "next": PREVIEW_NEXT,
+            }
+        code, summary = args.get("confirmCode"), args.get("summary")
+        if not isinstance(code, str) or not isinstance(summary, str):
+            return {"error": "Pass confirmCode and summary from previewEnquiry."}
+        created, sent = await confirm_enquiry(
+            ctx.db,
+            code,
+            summary,
+            limiter=deps.limiter,
+            store=deps.store,
+            settings=deps.settings,
+            sender=deps.sender,
+            pdf=deps.pdf,
+            ip=deps.ip,
+            client_name=deps.client_name,
+        )
+        return {"ref": created.ref, "summary": sent, "next": CONFIRM_NEXT}
+    except ApiError as exc:
+        error: dict[str, Any] = {"error": exc.message}
+        if exc.field_errors:
+            error["fieldErrors"] = exc.field_errors
+        return error
+
+
+async def call(
+    ctx: ToolContext,
+    site_url: str,
+    name: str,
+    args: dict[str, Any],
+    deps: WriteDeps | None = None,
+) -> dict[str, Any]:
     """One MCP tool call → its result. A result with `error` is reported as an MCP tool error."""
+    if name in _SEND_TOOLS:
+        if deps is None:  # only the server can send; nothing else wires the email and the store
+            return {"error": f"{name} is not available here."}
+        return await _send(ctx, name, args, deps)
     if name in _READ_ONLY_RESULTS:
         result, _ = await run_tool(ctx, name, args)
         return _absolutise(site_url, result)

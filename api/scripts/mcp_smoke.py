@@ -12,10 +12,11 @@ Each mode (`legacy`: the `initialize` handshake; `auto`: the 2026-07-28 flow whe
 offers it) lists the tools and the prompt, gets the prompt, and calls read-only tools on a
 package it finds at runtime (so it works on production data too): searchPackages, then
 checkAvailability per package until one has an open date, getPackageDetails and quotePrice. At
-least four calls a mode (more when it tries further packages), so eight or more against the
+least five calls a mode (more when it tries further packages), so ten or more against the
 300-an-hour limit; each is logged in `mcp_requests` with the User-Agent `tripsmith-mcp-smoke`, so
-reports can leave the smoke runs out.
-Nothing books, holds or sends. Exits 1 on the first failed check.
+reports can leave the smoke runs out. previewEnquiry is called with an invalid enquiry only, so
+it must come back with field errors: a deploy never creates an enquiry, and confirmEnquiry is
+never called. Nothing books, holds or sends. Exits 1 on the first failed check.
 """
 
 import argparse
@@ -38,8 +39,19 @@ TOOLS = [
     "quotePrice",
     "startBooking",
     "startEnquiry",
+    "previewEnquiry",
+    "confirmEnquiry",
     "notifyMe",
 ]
+SENDS = "confirmEnquiry"  # the one tool that is not read-only
+# Invalid on purpose (phone and email): previewEnquiry must refuse it, and stores nothing.
+INVALID_ENQUIRY = {
+    "type": "contact",
+    "name": "Smoke Test",
+    "phone": "123",
+    "email": "x",
+    "adults": 1,
+}
 PROMPT = "plan-a-trip"
 USER_AGENT = "tripsmith-mcp-smoke/1"
 
@@ -87,13 +99,20 @@ async def run_mode(url: str, mode: str) -> None:
         listed = (await client.list_tools()).tools
         check(
             [t.name for t in listed] == TOOLS,
-            "exactly the ten tools, in order",
+            "exactly the twelve tools, in order",
             [t.name for t in listed],
         )
         check(
-            all(t.annotations is not None and t.annotations.read_only_hint for t in listed),
-            "every tool is marked read-only",
+            all(
+                t.annotations is not None and t.annotations.read_only_hint == (t.name != SENDS)
+                for t in listed
+            ),
+            f"every tool but {SENDS} is marked read-only",
         )
+
+        refused = await client.call_tool("previewEnquiry", INVALID_ENQUIRY)
+        errors = payload(refused).get("fieldErrors") or {}
+        check(refused.is_error and "phone" in errors, "previewEnquiry validates", payload(refused))
 
         prompts = [p.name for p in (await client.list_prompts()).prompts]
         check(prompts == [PROMPT], "the plan-a-trip prompt is listed", prompts)

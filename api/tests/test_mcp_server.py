@@ -13,9 +13,11 @@ import pytest
 from fastapi import FastAPI
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
+from starlette.requests import Request
 
 from app.main import create_app
-from app.services.mcp.server import allowed_hosts, allowed_origins
+from app.services.mcp.log import clean_args
+from app.services.mcp.server import _client_name, allowed_hosts, allowed_origins  # pyright: ignore[reportPrivateUsage]
 from tests.settings import make_settings
 
 HOST = "tripsmith-api.test"
@@ -44,7 +46,7 @@ async def test_a_client_reaches_the_server_through_the_app_lifespan(mode: str) -
             tools = await client.list_tools()
             assert client.server_info is not None
             assert client.server_info.name == "tripsmith"
-    assert [t.name for t in tools.tools] == [  # the ten tools (tests/test_mcp_tools.py)
+    assert [t.name for t in tools.tools] == [  # the twelve tools (tests/test_mcp_tools.py)
         "listDestinations",
         "searchPackages",
         "getPackageDetails",
@@ -54,6 +56,8 @@ async def test_a_client_reaches_the_server_through_the_app_lifespan(mode: str) -
         "quotePrice",
         "startBooking",
         "startEnquiry",
+        "previewEnquiry",
+        "confirmEnquiry",
         "notifyMe",
     ]
 
@@ -109,3 +113,27 @@ def test_off_vercel_localhost_is_allowed_for_the_inspector() -> None:
     hosts = allowed_hosts(make_settings(), {})
     assert "localhost:*" in hosts and "127.0.0.1:*" in hosts
     assert "http://localhost:*" in allowed_origins({})
+
+
+def test_mcp_log_removes_contact_and_code() -> None:
+    """4.1b: contact arguments are replaced outright and the confirm code is never stored."""
+    preview = {
+        "type": "contact",
+        "name": "Meera Nair",
+        "phone": "+91 98450 44332",
+        "email": "meera.n@example.in",
+        "adults": 1,
+        "message": "Kerala in March",
+    }
+    confirm = {"confirmCode": "c0de-c0de", "summary": "General enquiry, phone ending 4332"}
+    stored = clean_args(preview)
+    assert {stored[k] for k in ("name", "phone", "email")} == {"[removed]"}
+    assert stored["message"] == "Kerala in March" and stored["adults"] == 1
+    assert clean_args(confirm) == {"summary": "General enquiry, phone ending 4332"}
+
+
+def test_a_legacy_clients_user_agent_names_it_for_the_enquiry_label() -> None:
+    """Stateless legacy tool calls carry no MCP client info; the User-Agent stands in (4.1b)."""
+    request = Request({"type": "http", "headers": [(b"user-agent", b"openai-mcp/1.0.0")]})
+    assert _client_name(None, request) == "openai-mcp/1.0.0"
+    assert _client_name(None, None) is None
