@@ -92,7 +92,7 @@ def _package_gone() -> ApiError:
     )
 
 
-async def _live_package(db: AsyncSession, slug: str) -> Package:
+async def live_package(db: AsyncSession, slug: str) -> Package:
     pkg = (
         await db.execute(
             select(Package).where(Package.slug == slug, Package.status == PackageStatus.LIVE)
@@ -143,7 +143,7 @@ async def submit_enquiry(
     pdf: PdfService | None = None,
 ) -> EnquiryCreated:
     now = now or dt.datetime.now(dt.UTC)
-    package = await _live_package(db, payload.package_slug) if payload.package_slug else None
+    package = await live_package(db, payload.package_slug) if payload.package_slug else None
     # Plain values: a rollback on the retry path below expires `package`, and touching an expired
     # instance on an AsyncSession raises MissingGreenlet.
     package_id = package.id if package else None
