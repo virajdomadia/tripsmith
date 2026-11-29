@@ -41,8 +41,9 @@ export const POLICY_SLUGS = [
 const V5 = '2026-10-23';
 /** The scheduled jobs (reminders, nightly deletes) went: terms and privacy changed. */
 const LEAN = '2026-11-04';
-/** v3 close: the AI concierge section on /privacy. */
-const CONCIERGE = '2026-11-14';
+/** MCP 4.1b: enquiries sent from an AI assistant (ChatGPT, Claude) on /privacy (after the
+ *  2026-11-14 v3-close AI concierge section). */
+const ASSISTANT = '2026-11-29';
 
 /** The title, switcher label, summary and date of each page — what metadata needs, no rules. */
 export const POLICY_HEADS: Record<PolicySlug, Omit<PolicyDoc, 'slug' | 'blocks'>> = {
@@ -57,7 +58,7 @@ export const POLICY_HEADS: Record<PolicySlug, Omit<PolicyDoc, 'slug' | 'blocks'>
     short: 'Privacy',
     summary:
       'What we collect when you enquire, book or chat, why, who sees it, and how to delete it.',
-    updated: CONCIERGE,
+    updated: ASSISTANT,
   },
   'cancellation-policy': {
     title: 'Cancellation & refunds',
@@ -169,6 +170,14 @@ export function policies(rules: Rules): Record<PolicySlug, PolicyDoc> {
           PRIVACY_NOTE,
           'What we keep from a chat: what you wrote, the trip planner’s replies and the trips it looked up, and a keyed hash of your internet address, like the one kept with an enquiry. Phone numbers and email addresses typed into a chat are removed before the message is stored or sent to Google. A chat is not linked to your account, and on this demo anyone using the public owner login can read it. To count the 20 messages a day each connection may send, your internet address is held for a day by Upstash, our rate-limit service.',
           'Chats stay until you ask us to delete them. Nothing you type in the chat books or pays for anything: bookings and enquiries happen in the same forms as the rest of the site.',
+        ],
+      },
+      {
+        id: 'assistant',
+        h: 'Enquiries sent from ChatGPT, Claude or another AI assistant',
+        p: [
+          'If you connect an AI assistant to Tripsmith, it can send an enquiry for you, but only after it shows you a summary (with your phone number and email partly hidden) and you agree to it. While you decide, the details you gave it (name, phone number, email and the trip you asked about) are held by Upstash, our rate-limit service, for up to 5 minutes under a one-time code, and are then deleted whether you send or not.',
+          'Once sent, it is an ordinary enquiry, kept as described above, marked with the name of the assistant that sent it. To limit abuse, Upstash also counts how many enquiries each phone number and email address sends, under a keyed hash that cannot be turned back into them, for up to a day. What you say to the assistant itself is covered by that assistant’s own privacy terms, not ours.',
         ],
       },
       {
