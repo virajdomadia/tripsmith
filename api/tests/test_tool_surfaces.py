@@ -29,7 +29,9 @@ def test_mcp_listing_follows_mcp_tool_names() -> None:
 
 def test_registry_backed_mcp_tools_carry_the_mcp_surface() -> None:
     for name in MCP_TOOL_NAMES:
-        if name != "startEnquiry":  # wraps the chat-only createEnquiry
+        # startEnquiry wraps the chat-only createEnquiry; the two enquiry tools (4.1b) are not
+        # registry tools: they call services/assistant_enquiry.py.
+        if name not in ("startEnquiry", "previewEnquiry", "confirmEnquiry"):
             assert "mcp" in TOOLS[name].surfaces, name
     assert "mcp" not in TOOLS["createEnquiry"].surfaces
 

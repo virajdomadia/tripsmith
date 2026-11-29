@@ -8,14 +8,15 @@ The SDK's session manager must run for the endpoint to work, and a sub-app's lif
 so `app.main.lifespan` enters it (`app.state.mcp_session_manager`).
 
 4.0.2: the tools come from `services/mcp/adapter.py` (over the chat's tool registry). Each call
-gets its own database session that is never committed: MCP reads, it never writes.
+gets its own database session, committed only by `submit_enquiry` (confirmEnquiry, 4.1b): the
+public MCP creates nothing except an enquiry the customer confirms in their assistant.
 
 4.0.4: each call is first counted against `mcp:{ip}` (300 an hour on the server-derived address)
 and, since review 2026-11-27, against `mcp:all` (3,000 an hour site-wide).
 The limiter fails **closed** here: a `degraded` result (Upstash down, or no Upstash on a
-deployment) refuses the call, unlike the site. A served call then writes one `mcp_requests` row
-(`services/mcp/log.py`); a refused one only reaches the function log, so a flood can't fill the
-table.
+deployment) refuses the call, unlike the site, and points to the site's enquiry form. A served
+call then writes one `mcp_requests` row (`services/mcp/log.py`); a refused one only reaches the
+function log, so a flood can't fill the table.
 
 4.0.5: the `plan-a-trip` prompt (`services/mcp/prompts.py`). `prompts/get` goes through the same
 limit and log as a tool call; listing tools or prompts is free.
@@ -91,7 +92,10 @@ def allowed_origins(environ: Mapping[str, str]) -> list[str]:
 
 
 UNAVAILABLE = "Tripsmith's catalogue is unavailable right now. Try again shortly."
-LIMITER_DOWN = "Tripsmith can't take requests right now. Try again shortly."
+LIMITER_DOWN = (
+    "Tripsmith can't take requests right now. Try again shortly. You can still send an enquiry "
+    "at {site_url}/contact#enquire"
+)
 REFUSED = -32000  # JSON-RPC server error: a refused prompts/get (tools answer with isError)
 MCP_LIMIT = 300  # tool calls per address per hour (R36)
 MCP_SITE_LIMIT = 3000  # review 2026-11-27 (L4): all addresses together, per hour
@@ -108,7 +112,7 @@ def too_many(retry_after: int) -> str:
 
 
 class TripsmithServer(MCPServer):
-    """The SDK server with Tripsmith's ten tools, served from `adapter` rather than registered
+    """The SDK server with Tripsmith's twelve tools, served from `adapter` rather than registered
     one by one, so their schemas are the chat's and every call goes through `run_tool`."""
 
     def __init__(self, app: FastAPI) -> None:
@@ -133,7 +137,8 @@ class TripsmithServer(MCPServer):
         settings: Settings = self._app.state.settings
         request = _http_request(context)
         ip = client_ip(request) if request is not None else "unknown"
-        refusal = await _refusal(self._app.state.rate_limiter, ip)
+        limiter: RateLimiter = self._app.state.rate_limiter
+        refusal = await _refusal(limiter, ip, settings.site_url)
         if refusal is not None:
             log.warning("MCP %s refused for an address: %s", name, refusal)
             return _result({"error": refusal})
@@ -144,9 +149,18 @@ class TripsmithServer(MCPServer):
             log.error("MCP %s: DATABASE_URL is not set", name)
             return _result({"error": UNAVAILABLE})
         now = dt.datetime.now(dt.UTC)
-        async with sessions() as db:  # never committed: MCP only reads
+        deps = adapter.WriteDeps(
+            limiter=limiter,
+            store=self._app.state.pending_store,
+            settings=settings,
+            sender=self._app.state.email_sender,
+            pdf=self._app.state.pdf,
+            ip=ip,
+            client_name=_client_name(context, request),
+        )
+        async with sessions() as db:  # committed only by submit_enquiry (confirmEnquiry)
             ctx = ToolContext(db=db, today=ist_today(now), now=now)
-            payload = await adapter.call(ctx, settings.site_url, name, arguments)
+            payload = await adapter.call(ctx, settings.site_url, name, arguments, deps)
 
         error = str(payload["error"]) if "error" in payload else None
         await self._record(sessions, context, ip, "tools/call", name, arguments, started, error)
@@ -176,7 +190,9 @@ class TripsmithServer(MCPServer):
             raise prompts.unknown(name)
         request = _http_request(context)
         ip = client_ip(request) if request is not None else "unknown"
-        refusal = await _refusal(self._app.state.rate_limiter, ip)
+        refusal = await _refusal(
+            self._app.state.rate_limiter, ip, self._app.state.settings.site_url
+        )
         if refusal is not None:
             log.warning("MCP prompt %s refused for an address: %s", name, refusal)
             raise MCPError(REFUSED, refusal)
@@ -228,12 +244,12 @@ class TripsmithServer(MCPServer):
         return getattr(self._app.state, "mcp_sessions", None) or session_factory(settings)
 
 
-async def _refusal(limiter: RateLimiter, ip: str) -> str | None:
+async def _refusal(limiter: RateLimiter, ip: str, site_url: str) -> str | None:
     """Why this call is refused, or None. Fails closed: no real limiter answer, no call."""
     for key, limit in ((f"mcp:{ip}", MCP_LIMIT), ("mcp:all", MCP_SITE_LIMIT)):
         hit = await limiter.hit(key, limit=limit, window_seconds=HOUR)
         if hit.degraded:
-            return LIMITER_DOWN
+            return LIMITER_DOWN.format(site_url=site_url)
         if not hit.allowed:
             return too_many(hit.retry_after)
     return None
@@ -259,6 +275,16 @@ def _client_info(context: Context[Any, Any] | None) -> tuple[str | None, str | N
     if params is None:
         return None, None
     return params.client_info.name, params.client_info.version
+
+
+def _client_name(context: Context[Any, Any] | None, request: Request | None) -> str | None:
+    """What the client calls itself, for an enquiry's `mcp:<client>` label (the admin shows it as a
+    claim). A stateless server only sees the MCP client info on the 2026-07-28 flow; a legacy
+    client's tool calls arrive without it, so its User-Agent header stands in."""
+    name = _client_info(context)[0]
+    if not name and request is not None:
+        name = request.headers.get("user-agent")
+    return name[:80] if name else None
 
 
 def _result(payload: dict[str, Any]) -> CallToolResult:

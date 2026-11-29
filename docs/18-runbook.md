@@ -234,3 +234,20 @@ admin page still reads. The admin shows a "read-only" banner for that session.
 
 Nothing resets data the demo login changed before this was switched on — check packages, prices
 and coupons by hand once, signed in with the private login.
+
+## 10. Enquiries sent from an AI assistant (MCP 4.1b)
+
+The public MCP creates nothing except an enquiry the customer confirms in their assistant
+(`previewEnquiry` → `confirmEnquiry`). Each one is an ordinary enquiry: same inbox, same emails.
+
+- **Finding them.** In the admin inbox, the enquiry's panel shows "Sent from an AI assistant
+  (client says: …)". The name is what the client reported, so treat it as a claim. In SQL:
+  `select ref, name, created_at from enquiries where user_agent like 'mcp:%' order by created_at desc;`
+- **Closing test ones.** There is no test flag. Open the enquiry, move it to Lost and add the note
+  "test from assistant", so reports can tell them apart.
+- **"Tripsmith can't take enquiries from here right now".** The limiter or the pending store
+  (Upstash) is down or unset; both fail closed. Check Upstash first; the site's own form still works.
+- **"Tripsmith can't take another enquiry with these details right now".** A send limit was hit
+  (3 a day per phone or email, 20 an hour per package, 30 an hour in total). It clears by itself;
+  the message never says which limit, on purpose. To see which, look at the `mcp-enq:*` counters in
+  Upstash (keys hold hashes, never a phone or email).

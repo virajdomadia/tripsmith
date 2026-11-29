@@ -129,6 +129,7 @@ async def test_with_upstash_down_mcp_calls_are_refused_not_unlimited() -> None:
     assert result.is_error
     assert "try again shortly" in text_of(result).lower()
     assert "unavailable" not in text_of(result).lower()  # refused before the catalogue
+    assert "/contact#enquire" in text_of(result)  # 4.1b: the site's form still works
 
 
 async def test_a_deployment_without_upstash_is_degraded_and_dev_is_not(

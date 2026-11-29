@@ -426,7 +426,7 @@ v3 adds a concierge that plans a trip in a chat, using only Tripsmith's real cat
 
 Viraj parked these on 2026-11-12: they are not scheduled.
 
-- ~~**v4 "Tripsmith anywhere":** an MCP server over the same tools.~~ **Un-parked 2026-11-19** — the next and final version (v4 section of [07-plan.md](07-plan.md)).
+- ~~**v4 "Tripsmith anywhere":** an MCP server over the same tools.~~ **Un-parked 2026-11-19** — the next and final version (v4 section of [07-plan.md](07-plan.md)). 4.1b (2026-11-28): the public MCP creates nothing except an enquiry the customer confirms in their assistant.
 - **The add-ons:**
   - B best time to go
   - A owner AI drafting

@@ -186,7 +186,7 @@ The chat **never takes payment**: `startBooking` hands off to the v2 sheet and R
 
 ### 7. Tests & proof
 - Parity per tool: the MCP call and `run_tool` with the same args return the same payload (URL made absolute for `startBooking`).
-- Listing: exactly 10 tools; none pays, reserves, creates a lead or needs auth. `startEnquiry` writes no `enquiries` row.
+- Listing: exactly 10 tools; none pays, reserves, creates a lead or needs auth. `startEnquiry` writes no `enquiries` row. *4.1b: 12 tools; the public MCP creates nothing except an enquiry the customer confirms in their assistant (`confirmEnquiry`, docs/12).*
 - Rate limit (the 301st call is refused); limiter outage means refused; log redaction (no phone/email in `args`).
 - Lifespan boot test (section 1). Pre-fill: allowlist, bounds, contact fields ignored (web unit test).
 - Proof on production: a current-spec client and a legacy client list and call the tools; Claude Desktop GIF for the README. **Not** the v3 Gemini evals through MCP: the client's model is not ours to evaluate, and parity tests prove the tools are the same.
@@ -205,7 +205,7 @@ The chat **never takes payment**: `startBooking` hands off to the v2 sheet and R
 | SDK v2 API still moving (import paths, transport options) | pin the version; SDK-client smoke test in CI |
 | Clients split across spec versions | support per-request metadata and `initialize`; test one of each |
 | Spoofed client identity | never used for trust; limits key on the server-derived IP |
-| Abuse | read-only tools, 300/h/IP, fail-closed limiter; nothing can be spammed into the owner's inbox |
+| Abuse | read-only tools, 300/h/IP, fail-closed limiter; nothing can be spammed into the owner's inbox. *4.1b: `confirmEnquiry` sends one enquiry the customer confirms, under its own fail-closed per-phone, per-email, per-package and global limits (docs/12)* |
 
 ## Add-ons (unique nice-to-haves)
 

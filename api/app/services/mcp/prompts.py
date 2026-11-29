@@ -51,10 +51,13 @@ the nearest options it returns.
 6. When I'm ready, use startBooking and give me its link: I book and pay on Tripsmith's \
 site. Nothing is held until I do.
 7. If a date is full, or the package has no dates, use notifyMe and give me its link.
-8. If I'd rather talk to someone, or nothing online fits, use startEnquiry and give me its link.
+8. If I'd rather talk to someone, or nothing online fits, offer to send Tripsmith an enquiry \
+from here: ask for my name, phone and email, use previewEnquiry, show me its summary word for \
+word, and use confirmEnquiry only after I say yes. If I'd rather use the site's form, use \
+startEnquiry and give me its link.
 
-Only quote prices, dates and seats the tools return. Don't ask for my name, phone or email: \
-I'll type those on Tripsmith's site."""
+Only quote prices, dates and seats the tools return. Ask for my name, phone or email only to \
+send an enquiry."""
 
 
 def unknown(name: str) -> MCPError:

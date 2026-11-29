@@ -14,7 +14,9 @@ import {
   FollowUpControl,
   StageControl,
 } from '@/components/admin/enquiries/InboxControls';
+import { assistantClient } from '@/components/admin/enquiries/assistant-client';
 import { InboxList } from '@/components/admin/enquiries/InboxList';
+import { InboxPanel } from '@/components/admin/enquiries/InboxPanel';
 import {
   followUp,
   snippets,
@@ -343,5 +345,38 @@ describe('Composer', () => {
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('/api/admin/enquiries/enq_1/notes');
     expect(JSON.parse(String(init.body))).toEqual({ body: 'Called, will decide by Friday' });
+  });
+});
+
+describe('enquiries sent from an AI assistant (MCP 4.1b)', () => {
+  it('reads the client name from the user agent', () => {
+    expect(assistantClient('mcp:ChatGPT')).toBe('ChatGPT');
+    expect(assistantClient('mcp:')).toBe('unknown');
+    expect(assistantClient('Mozilla/5.0')).toBeNull();
+    expect(assistantClient(null)).toBeNull();
+  });
+
+  const panel = (userAgent: string | null) =>
+    render(
+      <InboxPanel
+        e={enquiry({ userAgent })}
+        today={TODAY}
+        trip={null}
+        backHref="/admin/enquiries"
+        signOff="Viraj"
+        hrefFor={(id) => id}
+      />,
+    );
+
+  it('labels the panel, worded as the client claim', () => {
+    panel('mcp:ChatGPT');
+    expect(screen.getByText(/Sent from an AI assistant/)).toBeTruthy();
+    expect(screen.getByText('(client says: ChatGPT)')).toBeTruthy();
+  });
+
+  it('shows no label for an enquiry from the site', () => {
+    panel('Mozilla/5.0 (iPhone)');
+    expect(screen.queryByText(/Sent from an AI assistant/)).toBeNull();
+    expect(screen.queryByText(/client says/)).toBeNull();
   });
 });

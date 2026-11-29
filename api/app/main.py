@@ -13,6 +13,7 @@ from app.config import Settings, get_settings
 from app.errors import install_error_handlers
 from app.infra.db import dispose_engine
 from app.infra.email import build_email_sender
+from app.infra.pending import build_pending_store
 from app.infra.ratelimit import build_rate_limiter
 from app.infra.razorpay import build_razorpay
 from app.infra.storage import LOCAL_STORE_DIR, build_store
@@ -118,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings  # read by infra.db.get_session
     app.state.rate_limiter = build_rate_limiter(settings)  # swapped by tests; read by routers
+    app.state.pending_store = build_pending_store(settings)  # swapped by tests; read by MCP
     app.state.email_sender = build_email_sender(settings)  # swapped by tests; read by routers
     app.state.razorpay = build_razorpay(settings)  # None when unset; swapped by tests
     app.state.store = build_store(settings)  # Vercel Blob or None; read by services/pdf

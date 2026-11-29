@@ -7,6 +7,9 @@ customer still gets their answer.
 What is stored is bounded and sanitised: every string in the args goes through `pii.redact()`
 (the summary is the free-text field, but a caller can send anything) and is cut to `MAX_TEXT`;
 dicts and lists keep their first `MAX_ITEMS` entries, to `MAX_DEPTH` levels.
+
+4.1b: a `name`, `phone` or `email` argument (previewEnquiry) is replaced outright, not
+regex-redacted, and a `confirmCode` (confirmEnquiry) is never stored.
 """
 
 import datetime as dt
@@ -27,6 +30,9 @@ MAX_DEPTH = 4
 MAX_LABEL = 200  # tool names, client name/version, User-Agent, error text
 # Review 2026-11-27 (L4): no scheduled jobs, so each write prunes what is older (indexed).
 KEEP = dt.timedelta(days=30)
+CONTACT_KEYS = frozenset({"name", "phone", "email"})
+REMOVED = "[removed]"
+DROPPED_KEYS = frozenset({"confirmCode"})
 
 
 def clean_args(value: dict[str, Any]) -> dict[str, Any]:
@@ -44,7 +50,11 @@ def _clean(value: Any, depth: int) -> Any:
         return "…"
     if isinstance(value, dict):
         items = list(value.items())[:MAX_ITEMS]
-        return {redact(str(k))[:MAX_LABEL]: _clean(v, depth + 1) for k, v in items}
+        return {
+            redact(str(k))[:MAX_LABEL]: REMOVED if k in CONTACT_KEYS else _clean(v, depth + 1)
+            for k, v in items
+            if k not in DROPPED_KEYS
+        }
     if isinstance(value, list | tuple):
         return [_clean(v, depth + 1) for v in value[:MAX_ITEMS]]
     return redact(str(value))[:MAX_TEXT]
