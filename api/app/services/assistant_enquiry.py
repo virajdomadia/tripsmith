@@ -11,8 +11,8 @@ closed). Args, contact details and codes are never logged; refusals are logged b
 import hashlib
 import json
 import logging
-import math
 import secrets
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,7 +26,7 @@ from app.infra.email import EmailSender
 from app.infra.pending import PendingStore, PendingUnavailable
 from app.infra.ratelimit import RateLimiter
 from app.schemas.enquiries import EnquiryCreate, EnquiryCreated
-from app.services.enquiries import hash_ip, live_package, submit_enquiry
+from app.services.enquiries import hash_ip, live_package, mailbox, submit_enquiry
 from app.services.format import inr, short_name
 from app.services.pdf.service import PdfService
 
@@ -34,7 +34,13 @@ log = logging.getLogger(__name__)
 
 PENDING_TTL = 300
 ASSISTANT_UA_PREFIX = "mcp:"
-PREVIEW_GONE = "That preview has expired or was already used. Run previewEnquiry again."
+# One refusal for an expired, reused, unknown or changed preview, so it leaks nothing about which;
+# it says how to get it right, since a model that rewords the summary is the likely cause.
+PREVIEW_GONE = (
+    "That preview has expired, was already used, or its summary was changed. Run "
+    "previewEnquiry again, show the customer the new summary, and pass it to confirmEnquiry "
+    "exactly as returned, character for character."
+)
 CHAT_HANDOFF_REFUSED = "Choose another enquiry type"
 DAY, HOUR = 86400, 3600
 PREVIEW_LIMIT = 10  # per phone and per email, per hour
@@ -42,6 +48,15 @@ SEND_CONTACT_LIMIT = 3  # per phone and per email, per day
 SEND_PACKAGE_LIMIT = 20  # per package, per hour
 SEND_ALL_LIMIT = 30  # every assistant enquiry together, per hour
 _DROPPED = ("website", "conversationId", "conversation_id")  # honeypot; chat handoff only
+# What preview parks: the form's fields by either name, never a caller's extra keys (review
+# 2026-11-29 L4: EnquiryCreate ignores them, so they would reach Upstash unchecked).
+_FIELDS = {n for name, f in EnquiryCreate.model_fields.items() for n in (name, f.alias)} - {
+    None,
+    *_DROPPED,
+}
+# Zero-width joiners shape Indian scripts and emoji; every other invisible format character
+# (bidi overrides, zero-width space) could make the approval prompt read unlike what is sent.
+_KEEP_FORMAT = {"\u200c", "\u200d"}
 
 _QUOTES = str.maketrans(
     {"\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'", "\u2026": "..."}
@@ -79,7 +94,12 @@ def mask_email(email: str) -> str:
 
 
 def plain_text(text: str, limit: int = 200) -> str:
-    s = " ".join(text.translate(_QUOTES).split())
+    visible = (
+        c
+        for c in text.translate(_QUOTES)
+        if c.isspace() or c in _KEEP_FORMAT or unicodedata.category(c) not in ("Cc", "Cf")
+    )
+    s = " ".join("".join(visible).split())
     return s[:limit] + "..." if len(s) > limit else s
 
 
@@ -124,15 +144,12 @@ def enquiry_form_url(settings: Settings) -> str:
     return f"{settings.site_url}/contact#enquire"
 
 
-def send_limit_message(retry_after: int, site_url: str) -> str:
-    """The one refusal for every send limit: it never says which one was hit."""
-    n, unit = max(1, math.ceil(retry_after / 60)), "minute"
-    if n > 90:  # a per-contact day limit: hours read better than "1440 minutes"
-        n, unit = math.ceil(retry_after / 3600), "hour"
-    unit += "" if n == 1 else "s"
+def send_limit_message(site_url: str) -> str:
+    """The one refusal for every preview and send limit. No wait time: a day-long wait would say a
+    per-contact limit was hit, so the phone or email has been used (review 2026-11-29 L1)."""
     return (
-        "Tripsmith can't take another enquiry with these details right now. Try again in "
-        f"{n} {unit}, or use the enquiry form: {site_url}/contact#enquire"
+        "Tripsmith can't take another enquiry from here right now. Try again later, or use the "
+        f"enquiry form: {site_url}/contact#enquire"
     )
 
 
@@ -170,11 +187,12 @@ def _validate(args: dict[str, Any]) -> EnquiryCreate:
 
 
 def _contact_keys(payload: EnquiryCreate, settings: Settings) -> tuple[str, str]:
-    """Limiter key parts for the contact: keyed hashes, never the phone or email."""
+    """Limiter key parts for the contact: keyed hashes, never the phone or email. The email's
+    inbox, so `a+1@` and `a+2@` share one limit (review 2026-11-29 M1)."""
     secret = settings.session_secret.get_secret_value() if settings.session_secret else None
     return (
         "phone:" + hash_ip(f"phone:{payload.phone}", secret=secret),
-        "email:" + hash_ip(f"email:{payload.email}", secret=secret),
+        "email:" + hash_ip(f"email:{mailbox(payload.email)}", secret=secret),
     )
 
 
@@ -188,9 +206,7 @@ async def _check_limits(
             raise _unavailable(settings, "limiter")
         if not result.allowed:
             log.info("Assistant enquiry refused: %s limit", kind)
-            raise ApiError(
-                "rate_limited", send_limit_message(result.retry_after, settings.site_url)
-            )
+            raise ApiError("rate_limited", send_limit_message(settings.site_url))
 
 
 async def preview_enquiry(
@@ -201,7 +217,7 @@ async def preview_enquiry(
     store: PendingStore,
     settings: Settings,
 ) -> EnquiryPreview:
-    cleaned = {k: v for k, v in args.items() if k not in _DROPPED}
+    cleaned = {k: v for k, v in args.items() if k in _FIELDS}
     if cleaned.get("type") == "chat-handoff":
         raise ApiError(
             "validation", "Request validation failed", field_errors={"type": CHAT_HANDOFF_REFUSED}

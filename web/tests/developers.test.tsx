@@ -53,6 +53,13 @@ describe('/developers matches the MCP server (v4 R37)', () => {
     expect(screen.getByText(new RegExp(`${MCP_LIMIT} requests an hour`))).toBeTruthy();
   });
 
+  it('llms.txt names the same server and tools (review 2026-11-29)', () => {
+    const llms = readFileSync(resolve(__dirname, '../public/llms.txt'), 'utf8');
+    expect(llms).toContain(MCP_URL);
+    for (const tool of MCP_TOOLS) expect(llms).toContain(`- ${tool.name}:`);
+    expect(llms).toContain('creates nothing except an enquiry the customer confirms');
+  });
+
   it('gives Cursor a config that parses and points at the server', () => {
     const cursor = MCP_CLIENTS.find((c) => c.name === 'Cursor');
     const config = JSON.parse(cursor && 'config' in cursor ? cursor.config : '{}');

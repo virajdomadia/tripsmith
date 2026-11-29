@@ -198,7 +198,8 @@ async def test_web_proxy_ip_is_trusted_only_with_the_shared_secret(
         json={**BODY, "phone": "9000000008"},
         headers={**base, "X-Client-Ip": "3.3.3.3", "X-Internal-Secret": "s3cret"},
     )
-    assert limiter.hits == ["enquiry:76.76.21.21", "enquiry:76.76.21.21", "enquiry:3.3.3.3"]
+    ips = [h for h in limiter.hits if h.startswith("enquiry:")]
+    assert ips == ["enquiry:76.76.21.21", "enquiry:76.76.21.21", "enquiry:3.3.3.3"]
     rows = (await db.execute(select(Enquiry.ip_hash).order_by(Enquiry.created_at))).scalars().all()
     assert rows[0] == rows[1] != rows[2]
 
@@ -219,10 +220,48 @@ async def test_rate_limit_is_per_ip_and_returns_429(
     assert res.status_code == 429
     assert res.headers["retry-after"] == "600"
     assert res.json()["error"]["code"] == "rate_limited"
-    assert limiter.hits == ["enquiry:9.9.9.9"] * 3
+    assert [h for h in limiter.hits if h.startswith("enquiry:")] == ["enquiry:9.9.9.9"] * 3
     # The limiter is consulted before validation, so junk cannot be used to probe rules for free.
-    other = await db_client.post("/enquiries", json=BODY, headers={"X-Forwarded-For": "8.8.8.8"})
+    other = await db_client.post(
+        "/enquiries",
+        json={**BODY, "email": "someone@else.in"},  # BODY's inbox is over this limiter's 2
+        headers={"X-Forwarded-For": "8.8.8.8"},
+    )
     assert other.status_code == 201
+
+
+@pytest.mark.db
+async def test_one_inbox_has_a_daily_limit_whatever_the_alias(
+    db: AsyncSession, db_app: FastAPI, db_client: AsyncClient
+) -> None:
+    """Review 2026-11-29 M1: the visitor copy goes to the address given, so the form must not
+    email one inbox without end from many connections."""
+    await seeded(db)
+    limiter = CountingLimiter(limit=5)
+    db_app.state.rate_limiter = limiter
+    for i in range(6):
+        res = await db_client.post(
+            "/enquiries",
+            json={**BODY, "phone": f"900000001{i}", "email": f"Pri.ya+{i}@gmail.com"},
+            headers={"X-Forwarded-For": f"9.9.9.{i}"},
+        )
+        assert res.status_code == (429 if i == 5 else 201), res.text
+    assert res.json()["error"]["code"] == "rate_limited"
+    (inbox,) = {h for h in limiter.hits if h.startswith("enquiry-email:")}
+    assert "priya" not in inbox and "gmail" not in inbox  # a keyed hash, never the address
+    emails = (await db.execute(select(Enquiry.email))).scalars().all()
+    assert sorted(emails) == [f"pri.ya+{i}@gmail.com" for i in range(5)]  # stored as typed
+
+
+@pytest.mark.db
+async def test_the_site_form_cannot_claim_the_assistant_label(
+    db: AsyncSession, db_client: AsyncClient
+) -> None:
+    """Review 2026-11-29 L5: only confirmEnquiry writes `mcp:<client>`."""
+    await seeded(db)
+    res = await db_client.post("/enquiries", json=BODY, headers={"User-Agent": "mcp:ChatGPT"})
+    assert res.status_code == 201
+    assert (await db.execute(select(Enquiry.user_agent))).scalar_one() == "ChatGPT"
 
 
 def mailing(db_app: FastAPI, sender: FakeSender, **settings_over: object) -> FakeSender:

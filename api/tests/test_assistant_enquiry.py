@@ -29,7 +29,7 @@ from app.services.assistant_enquiry import (
     preview_enquiry,
     send_limit_message,
 )
-from app.services.enquiries import hash_ip, submit_enquiry
+from app.services.enquiries import hash_ip, mailbox, submit_enquiry
 from app.services.pdf.service import PdfService
 from tests.settings import make_settings
 from tests.test_email_send import FakeSender
@@ -65,6 +65,22 @@ def test_mask_email() -> None:
 def test_plain_text() -> None:
     assert plain_text("Line1\nline2 \u201chi\u201d \u2026") == 'Line1 line2 "hi" ...'
     assert plain_text("a" * 250) == "a" * 200 + "..."
+
+
+def test_plain_text_drops_invisible_and_bidi_controls() -> None:
+    """Review 2026-11-29 L3: the approval prompt must read as what is sent."""
+    raw = "Pay \u202eTS-REFUND\u202c ok \u200b x\u2066y\u2069\x00"
+    assert plain_text(raw) == "Pay TS-REFUND ok xy"
+    hindi = "\u0915\u094d\u200d\u0937"  # ZWJ shapes Indic script: it stays
+    assert plain_text(hindi) == hindi
+
+
+def test_mailbox_folds_aliases_for_limit_keys() -> None:
+    """Review 2026-11-29 M1: one inbox is one limit, whatever alias reaches it."""
+    assert mailbox("vic.tim+1@gmail.com") == "victim@gmail.com"
+    assert mailbox("victim+abc@googlemail.com") == "victim@gmail.com"
+    assert mailbox("priya.s+trips@customer.in") == "priya.s@customer.in"
+    assert mailbox("priya@customer.in") == "priya@customer.in"
 
 
 def test_summary_standard() -> None:
@@ -355,6 +371,8 @@ async def test_confirm_refuses_summary_off_by_one_char(db: AsyncSession) -> None
     preview = await kit.preview(db)
     await _gone(kit, db, preview.confirm_code, preview.summary[:-1])
     await _gone(kit, db, preview.confirm_code, preview.summary)  # used up by the wrong try
+    # Review 2026-11-29 (UI/UX M1): the one refusal tells a model to copy the summary exactly.
+    assert "exactly" in PREVIEW_GONE and "summary" in PREVIEW_GONE
     assert await _rows(db) == []
 
 
@@ -426,26 +444,48 @@ async def test_send_limits_keys_are_hashed_and_messages_identical(db: AsyncSessi
     assert all("9845022110" not in k and "customer" not in k for k, *_ in kit.limiter.hits)
 
     messages: set[str] = set()
+    windows = {"mcp-enq:phone:": 80000, "mcp-enq:email:": 50000, "mcp-enq:pkg:": 600}
     for prefix in ("mcp-enq:phone:", "mcp-enq:email:", "mcp-enq:pkg:", "mcp-enq:all"):
         await db.execute(delete(Enquiry))
         await db.commit()
-        kit.limiter.refuse = {prefix: 600}
+        kit.limiter.refuse = {prefix: windows.get(prefix, 3000)}
         again = await kit.preview(db)
         with pytest.raises(ApiError) as caught:
             await kit.confirm(db, again.confirm_code, again.summary)
         assert caught.value.code == "rate_limited"
         messages.add(caught.value.message)
         assert await _rows(db) == []
+    # Review 2026-11-29 L1/L4: the wait would tell a day limit (a contact) from an hourly one.
+    assert messages == {send_limit_message(SITE)}
     assert messages == {
-        "Tripsmith can't take another enquiry with these details right now. Try again in 10 "
-        f"minutes, or use the enquiry form: {SITE}/contact#enquire"
+        "Tripsmith can't take another enquiry from here right now. Try again later, or use the "
+        f"enquiry form: {SITE}/contact#enquire"
     }
 
 
-def test_send_limit_message_units() -> None:
-    assert "Try again in 1 minute," in send_limit_message(30, SITE)
-    assert "Try again in 2 minutes," in send_limit_message(61, SITE)
-    assert "Try again in 24 hours," in send_limit_message(86400, SITE)
+@pytest.mark.db
+async def test_email_aliases_share_one_send_limit_and_the_address_is_kept(
+    db: AsyncSession,
+) -> None:
+    await seeded(db)
+    kit = Kit()
+    preview = await kit.preview(db, {**ARGS, "email": "Pri.ya+trip2@gmail.com"})
+    kit.limiter.hits.clear()
+    await kit.confirm(db, preview.confirm_code, preview.summary)
+    inbox = hash_ip("email:priya@gmail.com", secret="pepper")
+    assert (f"mcp-enq:email:{inbox}", 3, 86400) in kit.limiter.hits
+    (row,) = await _rows(db)
+    assert row.email == "pri.ya+trip2@gmail.com"
+
+
+@pytest.mark.db
+async def test_preview_parks_only_the_form_fields(db: AsyncSession) -> None:
+    """Review 2026-11-29 L4: unknown arguments are not written to the pending store."""
+    await seeded(db)
+    kit = Kit()
+    await kit.preview(db, {**ARGS, "junk": "x" * 10_000, "website": "bot"})
+    ((value, _),) = _items(kit.store).values()
+    assert set(json.loads(value)["args"]) == set(ARGS)
 
 
 @pytest.mark.db
@@ -455,7 +495,7 @@ async def test_preview_limits_refuse(db: AsyncSession) -> None:
     kit.limiter.refuse = {"mcp-prev:email:": 120}
     with pytest.raises(ApiError) as caught:
         await kit.preview(db)
-    assert caught.value.code == "rate_limited" and "2 minutes" in caught.value.message
+    assert caught.value.code == "rate_limited" and "Try again later" in caught.value.message
     assert _items(kit.store) == {}
 
 

@@ -102,12 +102,24 @@ MCP_SITE_LIMIT = 3000  # review 2026-11-27 (L4): all addresses together, per hou
 HOUR = 3600
 
 
-def too_many(retry_after: int) -> str:
+# Review 2026-11-29 (UI/UX M2): the rules a model needs before its first call, not only after.
+INSTRUCTIONS = (
+    "Tripsmith sells short holiday packages in India. Use the read tools to find, compare and "
+    "price trips; nothing here books, pays or holds seats, and startBooking returns a link to "
+    "book on Tripsmith's site. To put the customer in touch with Tripsmith: if they are happy to "
+    "give their name, phone and email here, ask for each (never guess), call previewEnquiry, "
+    "show them its summary word for word, and call confirmEnquiry with that summary unchanged "
+    "only after they say yes. If they would rather fill in the form themselves, use "
+    "startEnquiry. The public MCP creates nothing except an enquiry the customer confirms."
+)
+
+
+def too_many(retry_after: int, site_url: str) -> str:
     minutes = max(1, math.ceil(retry_after / 60))
     unit = "minute" if minutes == 1 else "minutes"
     return (
         f"Too many requests to Tripsmith from this connection. Try again in {minutes} {unit}, "
-        "or browse the site directly."
+        f"or use the site directly: {site_url}/contact#enquire"
     )
 
 
@@ -116,7 +128,7 @@ class TripsmithServer(MCPServer):
     one by one, so their schemas are the chat's and every call goes through `run_tool`."""
 
     def __init__(self, app: FastAPI) -> None:
-        super().__init__(name=SERVER_NAME, version=_version())
+        super().__init__(name=SERVER_NAME, version=_version(), instructions=INSTRUCTIONS)
         self._app = app
 
     async def list_tools(self) -> list[MCPTool]:
@@ -251,7 +263,7 @@ async def _refusal(limiter: RateLimiter, ip: str, site_url: str) -> str | None:
         if hit.degraded:
             return LIMITER_DOWN.format(site_url=site_url)
         if not hit.allowed:
-            return too_many(hit.retry_after)
+            return too_many(hit.retry_after, site_url)
     return None
 
 

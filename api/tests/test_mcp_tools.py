@@ -17,13 +17,16 @@ from fastapi import FastAPI
 from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.business import BUSINESS
 from app.infra.pending import MemoryPendingStore
 from app.models import Departure, Enquiry, McpRequest, Package
+from app.schemas.enquiries import EnquiryCreated
 from app.services.ai.tools import TOOLS, ToolContext, run_tool
 from app.services.analytics import ist_today
+from app.services.mcp import adapter
 from app.services.mcp.adapter import CONFIRM_SCHEMA, MCP_TOOL_NAMES, absolute_url, enquiry_url
 from app.services.pdf.service import PdfService
 from scripts.seed import seed
@@ -108,6 +111,78 @@ async def test_a_tool_with_no_database_is_an_mcp_tool_error_not_a_crash() -> Non
         result = await client.call_tool("searchPackages", {"destination": "Goa"})
     assert result.is_error
     assert "unavailable" in result.content[0].text.lower()  # type: ignore[union-attr]
+
+
+def _deps() -> adapter.WriteDeps:
+    settings = make_settings(site_url=SITE)
+    return adapter.WriteDeps(
+        limiter=None,  # type: ignore[arg-type]  # confirm_enquiry is replaced below
+        store=MemoryPendingStore(),
+        settings=settings,
+        sender=FakeSender(),
+        pdf=None,  # type: ignore[arg-type]
+        ip="1.2.3.4",
+        client_name="ChatGPT",
+    )
+
+
+def _ctx() -> ToolContext:
+    now = dt.datetime.now(dt.UTC)
+    return ToolContext(db=None, today=now.date(), now=now)  # type: ignore[arg-type]
+
+
+CONFIRM_ARGS = {"confirmCode": "c0de", "summary": "General enquiry, phone ending 3221"}
+
+
+async def test_a_database_error_on_confirm_leaks_no_contact(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2026-11-29 H1: SQLAlchemy's message carries the bound phone, name and email."""
+
+    async def fails(*_: object, **__: object) -> None:
+        raise OperationalError(
+            "SELECT pg_advisory_xact_lock(hashtext(:key))",
+            {"key": "enquiry:9845033201:pkg", "email": "rohan.iyer@customer.in"},
+            Exception("canceling statement due to statement timeout"),
+        )
+
+    monkeypatch.setattr(adapter, "confirm_enquiry", fails)
+    got = await adapter.call(_ctx(), SITE, "confirmEnquiry", dict(CONFIRM_ARGS), _deps())
+    assert set(got) == {"error"} and f"{SITE}/contact#enquire" in got["error"]
+    seen = got["error"] + caplog.text
+    assert "9845033201" not in seen and "rohan.iyer" not in seen
+    assert "OperationalError" in caplog.text  # the kind still reaches the function log
+
+
+@pytest.mark.parametrize("emailed", [True, False])
+async def test_confirm_claims_an_email_only_when_one_went(
+    monkeypatch: pytest.MonkeyPatch, emailed: bool
+) -> None:
+    """Review 2026-11-29 M2: no confirmation email (SMTP off, a failed send, the 60-s duplicate)
+    must not be reported as sent."""
+
+    async def sent(*_: object, **__: object) -> tuple[EnquiryCreated, str]:
+        created = EnquiryCreated(ref="TS-ABC234", first_name="Rohan", package=None, emailed=emailed)
+        return created, CONFIRM_ARGS["summary"]
+
+    monkeypatch.setattr(adapter, "confirm_enquiry", sent)
+    got = await adapter.call(_ctx(), SITE, "confirmEnquiry", dict(CONFIRM_ARGS), _deps())
+    assert got["emailed"] is emailed
+    assert ("emailed" in got["next"]) is emailed
+    assert BUSINESS["hours"] in got["next"]
+
+
+async def test_preview_tells_the_model_to_ask_and_wait_for_a_yes() -> None:
+    """Review 2026-11-29 (UI/UX M2, M3): the rules reach a model before its first call."""
+    async with booted(mcp_app()) as http, client_for(http) as client:
+        listed = {t.name: t for t in (await client.list_tools()).tools}
+        instructions = client.instructions or ""
+    preview = listed["previewEnquiry"].description or ""
+    assert "never guess" in preview and "yes" in preview and "startEnquiry" in preview
+    assert "previewEnquiry" in instructions and "startEnquiry" in instructions
+    props = listed["previewEnquiry"].input_schema["properties"]
+    assert all(props[f].get("description") for f in ("phone", "travelMonth", "budget", "name"))
+    assert "paise" not in props["budget"]["description"]
 
 
 def test_a_booking_path_becomes_an_absolute_site_link() -> None:

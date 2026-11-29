@@ -199,6 +199,10 @@ class _Writer:
             message="Demo enquiry (seed) — part of the reports' history",
             status=status,
             email_status=EmailStatus.SKIPPED,
+            # Review 2026-11-29: a few show the "Sent from an AI assistant" label in the demo.
+            user_agent=("mcp:ChatGPT", "mcp:Claude")[self.enquiries // 40 % 2]
+            if self.enquiries % 40 == 0
+            else None,
             created_at=at,
             updated_at=at,
         )

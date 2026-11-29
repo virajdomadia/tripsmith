@@ -21,6 +21,7 @@ an enquiry the customer confirms in their assistant. Nothing here pays or holds 
 (03-requirements-v4, the boundary).
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
@@ -37,6 +38,8 @@ from app.schemas.enquiries import EnquiryCreate
 from app.services.ai.tools import TOOLS, ToolContext, run_tool
 from app.services.assistant_enquiry import confirm_enquiry, preview_enquiry
 from app.services.pdf.service import PdfService
+
+log = logging.getLogger(__name__)
 
 SEARCH, AVAILABILITY, BOOKING, ENQUIRY, NOTIFY = (
     "searchPackages",
@@ -83,13 +86,20 @@ ENQUIRY_NEXT = (
     "Nothing has been sent yet."
 )
 PREVIEW_NEXT = (
-    "Show the customer this summary word for word. Call confirmEnquiry with the same summary "
-    "only after they say yes in this conversation. The code expires in 5 minutes."
+    "Show the customer this summary word for word, and tell them it sends their full name, "
+    "phone and email to Tripsmith. Call confirmEnquiry with the same summary only after they "
+    "say yes in this conversation. The code expires in 5 minutes."
 )
-CONFIRM_NEXT = (
-    "Tell the customer their enquiry is sent, with this ref: a confirmation email went to the "
-    "address in the summary, and Tripsmith gets back to them during working hours "
-    f"({BUSINESS['hours']})."
+_GETS_BACK = f"Tripsmith gets back to them during working hours ({BUSINESS['hours']})."
+CONFIRM_NEXT_EMAILED = (
+    "Tell the customer their enquiry is sent, with this ref: we've emailed them a copy at the "
+    f"address in the summary, and {_GETS_BACK}"
+)
+# Review 2026-11-29 M2: no copy went (email off, a failed send, or the 60-s duplicate).
+CONFIRM_NEXT = f"Tell the customer their enquiry is sent, with this ref: {_GETS_BACK}"
+SEND_FAILED = (
+    "Tripsmith couldn't send this enquiry just now. Try again shortly, or use the enquiry form: "
+    "{site_url}/contact#enquire"
 )
 NOTIFY_NEXT = (
     "Give the customer this link; they leave their email on Tripsmith's site. "
@@ -117,18 +127,22 @@ _MCP_DESCRIPTIONS = {
         "and sends it; your summary comes back for them to use as the message. Nothing is "
         "sent by this tool. Use when they want to talk to someone, want something that "
         "cannot be booked online, or you cannot help. Never put names, "
-        "phone numbers or emails in the summary. To send it from here instead, use "
-        "previewEnquiry."
+        "phone numbers or emails in the summary. If the customer would rather send it from "
+        "here, with their name, phone and email, use previewEnquiry instead."
     ),
 }
 # The two enquiry tools are not chat tools: their own descriptions, schemas and hints.
 _SEND_TOOLS = {
     PREVIEW: (
-        "Send an enquiry to Tripsmith from here, step 1 of 2. Takes the website enquiry form's "
-        "fields (type, optional packageSlug, name, phone, email, travelMonth, adults, children, "
-        "and per type message, preferredDates, budget in rupees per person, changes) and checks "
-        "them as the site does. Sends nothing: it returns a plain summary, with the phone and "
-        "email masked, and a confirmCode valid for 5 minutes.",
+        "Send an enquiry to Tripsmith from here, step 1 of 2. Use it when the customer wants "
+        "Tripsmith to contact them and is happy to give their name, phone and email in this "
+        "conversation: ask them for each, never guess or reuse one. If they would rather use the "
+        "website form, use startEnquiry. Takes the website enquiry form's fields (type, optional "
+        "packageSlug, name, phone, email, travelMonth, adults, children, and per type message, "
+        "preferredDates, budget, changes) and checks them as the site does. Sends nothing: it "
+        "returns a plain summary, with the phone and email masked, and a confirmCode valid for 5 "
+        "minutes. Show the customer the summary word for word and wait for an explicit yes "
+        "before confirmEnquiry.",
         READ_ONLY,
     ),
     CONFIRM: (
@@ -149,12 +163,26 @@ CONFIRM_SCHEMA: dict[str, Any] = {
 }
 
 
+# Field help for a model (review 2026-11-29, UI/UX M3); the site form's rules are unchanged.
+_FIELD_HELP = {
+    "type": "standard: about one package; custom: a trip made for them (budget, preferredDates, "
+    "changes); contact: a general question",
+    "name": "The customer's name as they give it, without an email or web address",
+    "phone": "The customer's 10-digit Indian mobile number; +91 or a leading 0 is fine",
+    "email": "The customer's email; Tripsmith sends them a copy of the enquiry",
+    "travelMonth": "Month of travel as YYYY-MM, e.g. 2027-03",
+    "budget": "Budget in rupees per person, e.g. 40000",
+}
+
+
 def preview_schema() -> dict[str, Any]:
     """The site form's own schema without the honeypot, the chat's conversation id and the
     chat-handoff type: only the site's concierge sends those."""
     schema = EnquiryCreate.model_json_schema(by_alias=True)
     for hidden in ("website", "conversationId"):
         schema["properties"].pop(hidden, None)
+    for field, help_text in _FIELD_HELP.items():
+        schema["properties"][field]["description"] = help_text
     kinds = schema["$defs"]["EnquiryType"]
     kinds["enum"] = [k for k in kinds["enum"] if k != "chat-handoff"]
     return schema
@@ -258,12 +286,20 @@ async def _send(ctx: ToolContext, name: str, args: dict[str, Any], deps: WriteDe
             ip=deps.ip,
             client_name=deps.client_name,
         )
-        return {"ref": created.ref, "summary": sent, "next": CONFIRM_NEXT}
+        return {
+            "ref": created.ref,
+            "summary": sent,
+            "emailed": created.emailed,
+            "next": CONFIRM_NEXT_EMAILED if created.emailed else CONFIRM_NEXT,
+        }
     except ApiError as exc:
         error: dict[str, Any] = {"error": exc.message}
         if exc.field_errors:
             error["fieldErrors"] = exc.field_errors
         return error
+    except Exception as exc:  # review 2026-11-29 H1: a DB error's text can carry the contact
+        log.error("MCP %s failed: %s", name, type(exc).__name__)  # the kind only, never the text
+        return {"error": SEND_FAILED.format(site_url=deps.settings.site_url)}
 
 
 async def call(

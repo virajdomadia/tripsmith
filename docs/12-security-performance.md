@@ -993,9 +993,9 @@ only shapes results.
 
 | Guard | How |
 |---|---|
-| A model sending on its own | The confirm needs the exact summary the preview returned; the summary is an argument, so ChatGPT and Claude show it in their approval prompt. A wrong or reused code, an expired one and a changed summary all get one message that says nothing about which. A taken code is used up even when the confirm is then refused. |
-| An email cannon | Send limits, counted at confirm: 3 a day per phone, 3 a day per email, 20 an hour per package, 30 an hour for all assistant enquiries together. Preview limits: 10 an hour per phone and per email, on top of the per-call `mcp:{ip}` (300/h) and `mcp:all` (3,000/h). One refusal message for every send limit, never naming which, so it can't confirm that a phone or email was used. |
-| Contact details leaking | The summary masks them (`phone ending 3210`, `p***@gmail.com`). Limiter keys use a keyed hash (`hash_ip` with the session secret), never the value. `mcp_requests` stores `"[removed]"` for `name`, `phone` and `email` and never stores `confirmCode`. Logs name refusals by kind only. The full values live only in the Upstash value (≤ 300 s) and the enquiry row. |
+| A model sending on its own | The confirm needs the exact summary the preview returned; the summary is an argument, so ChatGPT and Claude show it in their approval prompt. A wrong or reused code, an expired one and a changed summary all get one message that says nothing about which, and tells the model to pass the new summary exactly (review 2026-11-29). A taken code is used up even when the confirm is then refused. |
+| An email cannon | Send limits, counted at confirm: 3 a day per phone, 3 a day per email, 20 an hour per package, 30 an hour for all assistant enquiries together. Preview limits: 10 an hour per phone and per email, on top of the per-call `mcp:{ip}` (300/h) and `mcp:all` (3,000/h). One refusal message for every send and preview limit, with no wait time (a day-long wait would name a per-contact limit), so it can't confirm that a phone or email was used. The email key is the inbox: a `+tag` is dropped and Gmail dots are ignored, so aliases share one limit; the address is stored as typed (review 2026-11-29). The site's own `POST /enquiries` also has 5 a day per inbox (`enquiry-email:<hash>`), on top of 5 / 10 min per IP. |
+| Contact details leaking | The summary masks them (`phone ending 3210`, `p***@gmail.com`). Limiter keys use a keyed hash (`hash_ip` with the session secret), never the value. `mcp_requests` stores `"[removed]"` for `name`, `phone` and `email` and never stores `confirmCode`. Logs name refusals by kind only. An unexpected error in either tool is logged by type only and answered with a fixed message, and the engine runs with `hide_parameters=True`, so a database error's text never carries the bound name, phone or email (review 2026-11-29). The full values live only in the Upstash value (≤ 300 s) and the enquiry row. |
 | Outages | Fail closed: a degraded limiter or an unreachable pending store refuses with the site's enquiry form URL (`/contact#enquire`); the per-call refusal (`LIMITER_DOWN`) carries the same link. |
 | Ruling | The design said send limits are checked at preview and confirm. The limiter has no check-without-count, so they are counted at confirm only; preview has its own limits. Cost: a customer over a send limit learns it at confirm, not preview. |
 
@@ -1003,3 +1003,15 @@ only shapes results.
 summary in it) and the per-contact limits are the guard. The client name in the enquiry's
 `user_agent` (`mcp:<client>`, shown in the admin as "client says") is self-reported; a legacy client
 whose tool calls carry no MCP client info is named by its User-Agent header.
+
+**Accepted (review 2026-11-29 L2):** the per-contact limits are counted in turn, so someone who
+knows a victim's phone or email can use up that contact's assistant quota (3 sends a day, 10
+previews an hour) by pairing it with other details. The victim can still use the website form.
+Limits are also counted before `submit_enquiry()`, which can still refuse (a package unpublished
+since the preview). Both are the cost of per-contact limits with a count-on-hit limiter.
+
+**Also since review 2026-11-29:** preview parks only the form's own fields (a caller's extra keys
+never reach Upstash); the summary drops invisible format characters (bidi overrides, zero-width
+space; zero-width joiners stay, Indian scripts need them) so the approval prompt reads as what is
+sent; and the site form strips a leading `mcp:` from its User-Agent, so only `confirmEnquiry` can
+earn the "Sent from an AI assistant" label.
