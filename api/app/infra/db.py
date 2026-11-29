@@ -57,9 +57,15 @@ def make_engine(url: str) -> AsyncEngine:
     """One place for engine options. The pooler closes idle connections, so `pool_pre_ping`
     re-validates before use. The pool is sized for a burst on one instance (a web build
     prerendering every page at once queued behind 2 + 3); the pooler multiplexes these onto
-    few server connections."""
+    few server connections. `hide_parameters`: an error's text reaches function logs (and, on
+    MCP, a tool result), and an enquiry's bound values are its name, phone and email."""
     return create_async_engine(
-        url, pool_pre_ping=True, pool_size=5, max_overflow=5, connect_args=connect_args(url)
+        url,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+        hide_parameters=True,
+        connect_args=connect_args(url),
     )
 
 

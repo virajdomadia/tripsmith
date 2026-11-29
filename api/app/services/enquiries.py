@@ -77,6 +77,16 @@ def hash_ip(ip: str, *, secret: str | None) -> str:
     return hashlib.blake2b(ip.encode(), key=key, digest_size=16).hexdigest()
 
 
+def mailbox(email: str) -> str:
+    """The inbox an address reaches, for limit keys only (review 2026-11-29 M1): a `+tag` is
+    dropped everywhere, and Gmail also ignores dots. The stored address stays as typed."""
+    local, _, domain = email.lower().rpartition("@")
+    local = local.split("+", 1)[0]
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
+
+
 async def count_new_enquiries(db: AsyncSession) -> int:
     """Rows still in `new` — the sidebar badge (F16); the inbox (F21) filters on the same status."""
     return (
