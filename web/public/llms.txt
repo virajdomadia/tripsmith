@@ -1,0 +1,31 @@
+# Tripsmith
+
+> Tripsmith is a portfolio demo of an Indian holiday-package agency: short trips with fixed departures, live prices and seats, online booking and enquiries. It is not a real travel agency; an enquiry reaches a demo inbox and no trip is arranged.
+
+## AI assistants (MCP)
+
+Tripsmith runs a remote MCP server over Streamable HTTP, with no sign-in and no API key: https://tripsmith-api.virajdomadia.com/mcp
+
+Tools:
+
+- listDestinations: the destinations, with how many packages each has.
+- searchPackages: find packages by destination, month, budget, length or theme.
+- getPackageDetails: one package in full (itinerary, inclusions, cancellation tiers).
+- getReviews: what past travellers said, with the rating.
+- comparePackages: two or three packages side by side.
+- checkAvailability: a package's upcoming dates with live prices and seats left.
+- quotePrice: the exact total for a date and group, with a coupon. Nothing is held.
+- startBooking: a link to book a date on the site. Payment happens on the site only.
+- startEnquiry: a link to the site's enquiry form with the month and group filled in.
+- previewEnquiry: checks an enquiry as the site's form does and returns a summary with the phone and email masked, and a code. Nothing is sent.
+- confirmEnquiry: sends that enquiry, only after the customer agrees to the exact summary.
+- notifyMe: a link to leave an email for a sold-out date or new dates.
+
+The public MCP creates nothing except an enquiry the customer confirms in their assistant. Nothing is booked, paid or held through it. Requests are limited per IP address and logged with names, phone numbers and emails removed.
+
+## Pages
+
+- [Use Tripsmith from your AI assistant](https://tripsmith.virajdomadia.com/developers): how to add the server to Claude, ChatGPT or Cursor.
+- [Packages](https://tripsmith.virajdomadia.com/packages): the catalogue.
+- [Contact](https://tripsmith.virajdomadia.com/contact): the enquiry form.
+- [Privacy](https://tripsmith.virajdomadia.com/privacy)

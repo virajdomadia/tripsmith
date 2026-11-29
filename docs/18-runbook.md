@@ -247,7 +247,8 @@ The public MCP creates nothing except an enquiry the customer confirms in their 
   "test from assistant", so reports can tell them apart.
 - **"Tripsmith can't take enquiries from here right now".** The limiter or the pending store
   (Upstash) is down or unset; both fail closed. Check Upstash first; the site's own form still works.
-- **"Tripsmith can't take another enquiry with these details right now".** A send limit was hit
-  (3 a day per phone or email, 20 an hour per package, 30 an hour in total). It clears by itself;
+- **"Tripsmith can't take another enquiry from here right now".** A send or preview limit was hit
+  (3 sent a day per phone or email inbox, 20 an hour per package, 30 an hour in total; 10 previews
+  an hour per phone or email). It clears by itself;
   the message never says which limit, on purpose. To see which, look at the `mcp-enq:*` counters in
   Upstash (keys hold hashes, never a phone or email).

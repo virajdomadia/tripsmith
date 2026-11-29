@@ -31,6 +31,10 @@ export default function DevelopersPage() {
           The server
         </h2>
         <p className="mt-2 text-ink2">Remote MCP over Streamable HTTP. No sign-in, no API key.</p>
+        <p className="mt-2 text-ink2">
+          Tripsmith is a portfolio demo, not a real travel agency: an enquiry you send reaches a
+          demo inbox, and no trip is arranged.
+        </p>
         <pre className="mt-3 overflow-x-auto rounded-lg bg-ink p-4 font-mono text-[15px] text-white">
           {MCP_URL}
         </pre>
@@ -40,7 +44,7 @@ export default function DevelopersPage() {
         <h2 id="clients" className="text-xl">
           Add it to your client
         </h2>
-        <ul className="mt-3 grid gap-4">
+        <ul className="mt-3 grid grid-cols-1 gap-4">
           {MCP_CLIENTS.map((client) => (
             <li key={client.name}>
               <p className="font-bold">{client.name}</p>
@@ -90,8 +94,9 @@ export default function DevelopersPage() {
         </h2>
         <ul className="mt-3 grid list-disc gap-2 pl-5 text-ink2">
           <li>
-            {MCP_LIMIT} requests an hour per connection. Past that, or if our limiter is down, the
-            server says to try again later.
+            {MCP_LIMIT} requests an hour per IP address (shared by everyone on the same network),
+            and a cap for all clients together. Past that, or if our limiter is down, the server
+            says to try again later.
           </li>
           <li>
             No payments go through MCP. Your name, phone and email go through it only to send an
