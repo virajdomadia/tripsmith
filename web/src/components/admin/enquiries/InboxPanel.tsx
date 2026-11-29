@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, FileText, Lock, Mail, MessageCircle, Phone } from 'lucide-react';
+import { ArrowLeft, Bot, Check, FileText, Lock, Mail, MessageCircle, Phone } from 'lucide-react';
 import Link from 'next/link';
 import { istFullDate, istTime } from '@/components/admin/enquiries/ist-date';
 import { buttonVariants } from '@/components/ui/button';
@@ -18,9 +18,10 @@ import {
 } from '@/lib/admin/inbox';
 import { formatDate, inr } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { assistantClient } from './assistant-client';
 import { ConciergeTranscript } from './ConciergeTranscript';
 import { Composer, ConvertPreview, FollowUpControl, StageControl } from './InboxControls';
-import { EnquiryChips } from './InboxList';
+import { Chip, EnquiryChips } from './InboxList';
 
 const H3 = 'label-caps flex items-center gap-2 text-[11px] text-mute';
 
@@ -61,6 +62,7 @@ export function InboxPanel({
     : null;
   const items = thread(e);
   const src = source(e.type);
+  const assistant = assistantClient(e.userAgent); // MCP 4.1b
   const fit = trip?.dates.find(([, left]) => left >= e.adults + e.children) ?? null;
   const facts: [string, string][] = [
     ['Trip', e.package?.name ?? 'General question'],
@@ -112,6 +114,15 @@ export function InboxPanel({
             today={today}
             withSource={false}
           />
+          {assistant && (
+            <Chip tone="mute">
+              <Bot className="size-3" aria-hidden />
+              Sent from an AI assistant
+              <span title={assistant} className="max-w-32 truncate font-medium">
+                (client says: {assistant})
+              </span>
+            </Chip>
+          )}
         </div>
         <div className="flex flex-wrap gap-1.5 max-lg:hidden">
           <a href={telHref(e.phone)} className={buttonVariants({ size: 'sm' })}>
