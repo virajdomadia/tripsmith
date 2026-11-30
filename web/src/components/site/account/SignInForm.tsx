@@ -23,7 +23,7 @@ function waitCopy(e: SignInError): string {
  * session cookie (via the web handler) and the page moves to My trips with a full navigation,
  * so the server reads the new cookie.
  */
-export function SignInForm({ signedOut }: { signedOut: boolean }) {
+export function SignInForm({ signedOut, next }: { signedOut: boolean; next?: string }) {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState<Sent | null>(null);
   const [code, setCode] = useState('');
@@ -79,7 +79,7 @@ export function SignInForm({ signedOut }: { signedOut: boolean }) {
         mergeGuestSaves().catch(() => undefined),
         new Promise((r) => setTimeout(r, 4000)),
       ]);
-      window.location.assign(ACCOUNT_PATH);
+      window.location.assign(next ?? ACCOUNT_PATH);
       return;
     }
     setBusy(false);

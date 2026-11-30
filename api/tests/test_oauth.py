@@ -459,3 +459,24 @@ async def test_register_and_token_are_rate_limited_per_ip(db_engine: AsyncEngine
             app.state.rate_limiter = Refusing(degraded)
             assert (await http.post("/register", json={})).status_code == 429
             assert (await http.post("/token", data={})).status_code == 429
+
+
+async def test_connected_apps_lists_only_mine_and_revoke_kills_tokens(
+    db_engine: AsyncEngine, db: AsyncSession
+) -> None:
+    asha, ravi = await user(db), await user(db, "ravi@example.test")
+    async with running(account_app(db_engine)) as http:
+        c = await connect(http, db, asha)
+        await connect(http, db, ravi)
+        mine = await cookie_for(db, asha)
+        listed = (await http.get("/account/connected-apps", headers=mine)).json()["apps"]
+        assert [a["name"] for a in listed] == ["Claude"] and listed[0]["lastUsedAt"] is None
+        theirs = await http.get("/account/connected-apps", headers=await cookie_for(db, ravi))
+        ravi_grant = theirs.json()["apps"][0]["id"]
+        res = await http.delete(f"/account/connected-apps/{ravi_grant}", headers=mine)
+        assert res.status_code == 404  # not Asha's to disconnect
+        res = await http.delete(f"/account/connected-apps/{listed[0]['id']}", headers=mine)
+        assert res.status_code == 204
+        assert await mcp_status(http, c.access) == 401
+        assert (await http.get("/account/connected-apps", headers=mine)).json()["apps"] == []
+        assert (await http.get("/account/connected-apps")).status_code == 401

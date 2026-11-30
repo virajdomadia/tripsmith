@@ -11,6 +11,8 @@ export const LOGIN_PATH = '/admin/login';
 export const ACCOUNT_PATH = '/account';
 /** The customer's email-code sign-in (B8). */
 export const ACCOUNT_SIGN_IN = '/account/sign-in';
+/** MCP 4.2: the consent page an assistant's sign-in lands on; either sign-in may return here. */
+export const CONSENT_PATH = '/oauth/authorize';
 
 export type LoginError = 'credentials' | 'rate_limited' | 'unavailable';
 
@@ -32,9 +34,24 @@ export function safeNext(raw: string | null | undefined): string {
   }
   if (url.origin !== SAFE_NEXT_PROBE) return ADMIN_HOME; // e.g. '//evil.example/admin'
   const path = url.pathname; // dot segments + backslashes already collapsed
+  if (path === CONSENT_PATH) return path + url.search;
   if (path !== ADMIN_HOME && !path.startsWith('/admin/')) return ADMIN_HOME;
   if (path === LOGIN_PATH) return ADMIN_HOME;
   return path + url.search; // never the hash
+}
+
+/** Where the customer's sign-in goes after the code: the consent page it came from, else My
+ *  trips. Same URL-parser normalisation as `safeNext`; never another path or origin. */
+export function safeAccountNext(raw: string | null | undefined): string {
+  if (!raw || !raw.startsWith('/')) return ACCOUNT_PATH;
+  let url: URL;
+  try {
+    url = new URL(raw, SAFE_NEXT_PROBE);
+  } catch {
+    return ACCOUNT_PATH;
+  }
+  if (url.origin !== SAFE_NEXT_PROBE || url.pathname !== CONSENT_PATH) return ACCOUNT_PATH;
+  return url.pathname + url.search;
 }
 
 export function loginHref(opts: {

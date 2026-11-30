@@ -31,7 +31,9 @@ export type AuthPath =
   | `/bookings/${string}/sync`
   | '/account/saved/slugs'
   | '/account/saved/merge'
-  | `/account/saved/${string}`;
+  | `/account/saved/${string}`
+  | '/oauth/consent'
+  | `/account/connected-apps/${string}`;
 
 export async function forwardAuth(
   path: AuthPath,
