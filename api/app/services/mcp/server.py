@@ -72,10 +72,12 @@ from app.infra.client_ip import client_ip
 from app.infra.db import DatabaseNotConfigured, session_factory
 from app.infra.ratelimit import RateLimiter
 from app.models import User
+from app.models.enums import UserRole
+from app.services import pending_actions
 from app.services.ai.tools import ToolContext
 from app.services.analytics import ist_today
 from app.services.enquiries import hash_ip
-from app.services.mcp import adapter, prompts
+from app.services.mcp import account, adapter, prompts
 from app.services.mcp import log as mcp_log
 from app.services.oauth import TripsmithOAuth
 
@@ -256,6 +258,13 @@ class TripsmithServer(MCPServer):
                 payload: dict[str, Any] = {"error": SIGNED_OUT}
             elif name not in {t.name for t in tools_for(caller)}:
                 payload = {"error": NO_TOOL.format(name=name)}
+            elif caller is not None and name in account.NAMES:
+                who = account.Who(
+                    caller.token.user_id, caller.token.grant_id, caller.token.client_id
+                )
+                act = pending_actions.Ctx(state=self._app.state, today=ctx.today, now=now)
+                api_url = self._app.state.api_public_url
+                payload = await account.call(db, who, name, arguments, act, api_url)
             else:
                 payload = await adapter.call(ctx, settings.site_url, name, arguments, deps)
 
@@ -381,7 +390,10 @@ async def _caller(db: AsyncSession, request: Request | None) -> Caller | None:
 
 
 def tools_for(caller: Caller | None) -> list[adapter.McpTool]:
-    """The tools a caller sees: everyone the public ones (owner tools arrive in 4.3)."""
+    """The tools a caller sees: everyone the public ones; a signed-in customer their own too.
+    An owner gets the public tools only until 4.3 brings the owner tools."""
+    if caller is not None and caller.user.role == UserRole.CUSTOMER:
+        return [*adapter.tool_list(), *account.tool_list()]
     return adapter.tool_list()
 
 
@@ -498,7 +510,8 @@ def mount(
     # Without auth the SDK app is exactly one route; take it, not a Mount (no /mcp/ redirect).
     app.router.routes.extend(sub.routes)
 
-    resource = public_api_url(settings, environ) + ACCOUNT_PATH
+    app.state.api_public_url = public_api_url(settings, environ)
+    resource = app.state.api_public_url + ACCOUNT_PATH
     provider = TripsmithOAuth(
         lambda: server._sessions(app.state.settings),  # pyright: ignore[reportPrivateUsage]
         lambda: app.state.settings,

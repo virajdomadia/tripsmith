@@ -1015,3 +1015,20 @@ never reach Upstash); the summary drops invisible format characters (bidi overri
 space; zero-width joiners stay, Indian scripts need them) so the approval prompt reads as what is
 sent; and the site form strips a leading `mcp:` from its User-Agent, so only `confirmEnquiry` can
 earn the "Sent from an AI assistant" label.
+
+
+## v4 4.2: signed-in MCP for customers (2026-11-30)
+
+Signed-in MCP changes a customer's booking only after a preview the customer approves; payments
+always happen on the site; ID, date-of-birth and medical details never pass through MCP. `/mcp`
+is unchanged; `/mcp/account` is new.
+
+| Guard | How |
+|---|---|
+| Who may connect | Tripsmith is its own OAuth 2.1 server on the MCP SDK's auth routes (`services/oauth.py`). Dynamic registration refuses `http` redirect URIs other than loopback and `javascript:`/`data:`/`file:` ones. Authorization code + PKCE S256 only; the redirect URI must be registered and the same at `/token`. |
+| Consent | `/authorize` signs the request (HMAC, `SESSION_SECRET`, 10 min) and sends the browser to the site's consent page, which uses the site's own sign-ins (email code for customers, password for the owner, so a demo code on screen never opens the admin). Allow is a same-origin form post; the page can't be framed. The page shows the app's self-reported name and the host it returns to. |
+| Tokens | Opaque, SHA-256 in `oauth_tokens`; access 1 h, refresh 30 days rotated on every use; a spent code or refresh token presented again revokes the whole grant. Every token is bound to `<api>/mcp/account`; another `resource` is refused (`invalid_target`) and the bearer check refuses a token bound elsewhere. Connected apps (My trips, admin) and `/revoke` end a grant at once. |
+| Writes | Preview → `confirmAction` (`services/pending_actions.py`): the code is single use, 5 minutes, bound to the user and the OAuth client, the summary must match exactly, and the plan's facts are fingerprinted and re-checked at confirm. Each executed row in `mcp_pending_actions` is the audit record. Execution is the site's own service (`services/account_actions.py`). Money that moves (a date change that costs more) returns a link to the site. Read-only demo emails can preview, never confirm. |
+| Data | `getMyBooking` is built from an allow-list: no ID number (not even masked), date of birth, emergency contact, food, allergies or medical notes. Free text a write sends is `pii.redact()`ed at preview, shown so in the summary and executed as shown. `mcp_requests` gains `user_id`, `client_id`. |
+| Limits (fail closed) | 600 calls an hour per connection (`mcp-acct:{grant}`), 20 confirmed changes an hour per account, `/register` 20 and `/token` 120 an hour per address, saves on the site's own `saved:{user}` bucket. |
+| Known limits | A client's own secret is stored as given (the SDK compares it as such; PKCE is the real guard for these public clients). Registered clients are never pruned. The server can't prove a human approved: the client's approval prompt showing the summary is the guard, as for 4.1b. |

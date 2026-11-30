@@ -11,6 +11,8 @@ Tripsmith exposes itself as a **remote MCP server**, so any MCP client (Claude D
 
 **The boundary, stated once:** MCP exposes **no payment or reservation operation**. Every tool either reads the public catalogue or returns a link to Tripsmith's own site, where the customer completes the action themselves. *4.1b (2026-11-28, design: superpowers/specs/2026-11-26-mcp-v4-1-design.md §4.1b): the public MCP creates nothing except an enquiry the customer confirms in their assistant (`previewEnquiry` → `confirmEnquiry`, through the site's own `submit_enquiry()`).*
 
+*4.2 (2026-11-30): a second endpoint, `/mcp/account`, behind Tripsmith's own OAuth 2.1 sign-in, adds a customer's own tools. Signed-in MCP changes a customer's booking only after a preview the customer approves (`confirmAction` with the exact summary); payments always happen on the site; ID, date-of-birth and medical details never pass through MCP. `/mcp` itself is unchanged. Owner tools are 4.3.*
+
 ## Boundaries (Viraj, 2026-11-19)
 | # | Boundary |
 |---|---|

@@ -88,6 +88,22 @@ export default function DevelopersPage() {
         </p>
       </section>
 
+      <section className="mt-10 max-w-[70ch]" aria-labelledby="account">
+        <h2 id="account" className="text-xl">
+          Your own bookings (sign in)
+        </h2>
+        <p className="mt-3 text-ink2">
+          Add a second connector,{' '}
+          <code className={`${code} break-all`}>{`${MCP_URL}/account`}</code>, and your assistant
+          asks you to sign in on this site (the same email code as My trips) and to allow it. It can
+          then list your bookings, show one with what is paid and due, save trips, and ask to
+          cancel, change a date or review a trip. Every change is shown to you as a summary first
+          and happens only after you say yes. Payments, traveller ID, date of birth and medical
+          details never go through it: those stay on this site. Disconnect it any time from{' '}
+          <Link href="/account#connected-apps">My trips</Link>.
+        </p>
+      </section>
+
       <section className="mt-10 max-w-[70ch]" aria-labelledby="limits">
         <h2 id="limits" className="text-xl">
           Limits and privacy
