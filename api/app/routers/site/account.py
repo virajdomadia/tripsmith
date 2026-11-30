@@ -27,23 +27,17 @@ from app.schemas.changes import ChangeOptions, ChangeRequest, ChangeResult
 from app.schemas.details import ChecklistTick, TravellerDetailsInput, TravellerDetailsOut
 from app.schemas.extras import ExtrasOrder, ExtrasQuote, ExtrasRequest
 from app.schemas.reviews import AccountReview, ReviewInput
-from app.services.account import get_booking, list_bookings, owns_booking, request_cancellation
+from app.services.account import get_booking, list_bookings, owns_booking
+from app.services.account_actions import cancel_and_notify, change_and_notify, review_and_notify
 from app.services.analytics import ist_today
 from app.services.auth.deps import require_user
 from app.services.booking import details, trip_pack, waitlist
 from app.services.booking.after_capture import Notify
 from app.services.booking.balance import create_balance_order
-from app.services.booking.changes import change_options, start_change
+from app.services.booking.changes import change_options
 from app.services.booking.extras import create_extras_order, quote_extras
-from app.services.booking.freshness import refresh_quietly
-from app.services.booking.refunds import send_refunds
-from app.services.booking.voucher import load_booking_facts
-from app.services.email.cancellations import send_cancellation_emails
-from app.services.email.changes import send_change_emails
-from app.services.email.reviews import send_review_email
 from app.services.email.waitlist import send_due
 from app.services.on_demand import swept_bookings
-from app.services.reviews import submit_review
 
 router = APIRouter(
     prefix="/account",
@@ -185,24 +179,9 @@ async def post_change(
     and `syncPayment` checks it on close, like any payment — the move happens on the capture.
     409 `change_closed` / `price_changed` / `sold_out` / `too_soon` / `same_date`."""
     response.headers.update(NO_STORE)
-    rzp = getattr(request.app.state, "razorpay", None)
-    started = await start_change(
-        db, user, ref, payload.departure_id, payload.expected_net_paise, rzp
+    return await change_and_notify(
+        db, request.app.state, user, ref, payload.departure_id, payload.expected_net_paise
     )
-    if started.result.state == "done":
-        notify = Notify.of(request.app.state)
-        await send_refunds(db, ref, rzp)
-        await refresh_quietly(db, {started.package_id}, after=f"date change on {ref}")
-        await send_change_emails(
-            db,
-            notify,
-            ref,
-            started.change_id,
-            refund_paise=started.result.refund_paise,
-            customer_triggered=True,
-        )
-        await send_due(db, notify)  # the old date's freed seats may have made offers
-    return started.result
 
 
 @router.post(
@@ -223,23 +202,9 @@ async def post_cancellation(
     emails the owner the request and the customer an acknowledgement. A lost email never
     undoes the request."""
     response.headers.update(NO_STORE)
-    today = ist_today()
-    asked = await request_cancellation(db, user, ref, payload.reason, today=today)
-    try:
-        facts = await load_booking_facts(db, ref)
-    finally:
-        await db.rollback()
-    if facts is not None:
-        await send_cancellation_emails(
-            request.app.state.email_sender,
-            request.app.state.settings,
-            facts,
-            reason=asked.reason,
-            requested_at=asked.requested_at,
-            today=today,
-            db=db,
-        )
-    return asked
+    return await cancel_and_notify(
+        db, request.app.state, user, ref, payload.reason, today=ist_today()
+    )
 
 
 @router.post(
@@ -259,21 +224,7 @@ async def post_review(
     """B13: one review per completed booking, final once sent, hidden until the owner
     publishes it. The owner is emailed; a lost email never undoes the review."""
     response.headers.update(NO_STORE)
-    review = await submit_review(db, user, ref, payload)
-    try:
-        facts = await load_booking_facts(db, ref)
-    finally:
-        await db.rollback()
-    if facts is not None:
-        await send_review_email(
-            request.app.state.email_sender,
-            request.app.state.settings,
-            facts,
-            rating=review.rating,
-            text=review.text,
-            db=db,
-        )
-    return review
+    return await review_and_notify(db, request.app.state, user, ref, payload)
 
 
 # --- traveller details + checklist (P9, R49) -----------------------------------------------------

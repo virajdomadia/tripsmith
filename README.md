@@ -117,6 +117,16 @@ https://tripsmith-api.virajdomadia.com/mcp
 - **Logged, without personal data.** One `mcp_requests` row per request, with phone numbers and emails removed from the inputs (the enquiry tools' name, phone and email replaced outright, the confirm code never stored) and a keyed hash of the address.
 - **Tested with a real client.** The SDK's own client, in both the legacy `initialize` and the 2026-07-28 modes, drives a uvicorn server in CI (`api/scripts/mcp_smoke.py`) and the live api after every production deploy.
 
+### Signed in: your own bookings (MCP 4.2)
+
+A second endpoint, `https://tripsmith-api.virajdomadia.com/mcp/account`, asks you to sign in (OAuth 2.1) and then adds a customer's own tools to the twelve above. Add it as a second connector; `/mcp` stays anonymous.
+
+- **Sign-in is Tripsmith's own.** The api is its own OAuth server on the MCP SDK's auth routes: dynamic client registration (ChatGPT and Claude register themselves), authorization code with PKCE S256 only, tokens bound to `/mcp/account`. The consent page is on the site and uses the site's sign-ins (email code for customers, password for the owner), then says which app asks, where it sends you back and what it may do. Tokens are opaque and stored hashed: access 1 hour, refresh 30 days and rotated on every use; a spent code or refresh token used again revokes the whole connection. **Connected apps** on My trips and in the admin disconnect one at once.
+- **Customer tools:** `myBookings`, `getMyBooking`, `mySavedTrips`, `saveTrip` / `unsaveTrip`, `requestCancellation`, `changeBookingDate`, `submitReview`, `confirmAction`, and links for `updateTravellerDetails`, `payBalance`, `addExtras`. An owner who connects gets the public tools only for now.
+- **Every change is a preview the customer approves.** `requestCancellation`, `changeBookingDate` and `submitReview` change nothing: they return a plain summary (today's refund tier, the new date and total, the review text) and a 5-minute one-time code. `confirmAction(code, summary)` runs it only for the same user and the same app, with the summary unchanged, and only if the booking hasn't changed since the preview; then it calls the same service the site's own button calls (`api/app/services/account_actions.py`). Each confirmed change stays as an audit row (`mcp_pending_actions`). A date change that costs money returns a link to pay on the site instead.
+- **What never passes through MCP:** payments, traveller ID numbers, dates of birth, emergency contacts, food, allergies and medical notes (`getMyBooking` is built from an allow-list; traveller details are a link to the site's form). A customer sees only their own bookings.
+- **Limits:** 600 calls an hour per connection, 20 confirmed changes an hour per account, registration and token requests limited per address; all fail closed.
+
 ## Stack
 
 **web/** Next.js 15 (App Router) · TypeScript · Tailwind CSS 4 · shadcn/ui (+ charts, Recharts) · GSAP · react-hook-form + zod · Vitest + Testing Library · pnpm

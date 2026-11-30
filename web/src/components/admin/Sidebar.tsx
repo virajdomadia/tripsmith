@@ -85,7 +85,8 @@ export function Sidebar({ session }: { session: SessionInfo }) {
         className="ml-auto flex items-center gap-2.5 rounded-[10px] px-3 py-2.5 lg:ml-0 text-sm font-semibold transition-colors hover:bg-white/[.06] hover:text-white"
       >
         <PlugZap className="size-4" aria-hidden />
-        Connected apps
+        {/* Icon only on a phone: the top row has no room for a fourth label. */}
+        <span className="sr-only lg:not-sr-only">Connected apps</span>
       </Link>
       <Link
         href="/"

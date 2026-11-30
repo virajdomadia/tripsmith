@@ -23,6 +23,8 @@ Tools:
 
 The public MCP creates nothing except an enquiry the customer confirms in their assistant. Nothing is booked, paid or held through it. Requests are limited per IP address and logged with names, phone numbers and emails removed.
 
+A second endpoint, /mcp/account, needs the customer to sign in (OAuth 2.1, on Tripsmith's site) and adds their own tools: myBookings, getMyBooking, mySavedTrips, saveTrip, unsaveTrip, requestCancellation, changeBookingDate, submitReview, confirmAction, and links for updateTravellerDetails, payBalance and addExtras. Signed-in MCP changes a customer's booking only after a preview the customer approves; payments always happen on the site; ID, date-of-birth and medical details never pass through MCP.
+
 ## Pages
 
 - [Use Tripsmith from your AI assistant](https://tripsmith.virajdomadia.com/developers): how to add the server to Claude, ChatGPT or Cursor.
