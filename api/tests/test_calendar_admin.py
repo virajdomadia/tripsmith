@@ -305,8 +305,14 @@ async def test_a_leader_on_another_trip_cannot_take_the_new_date(
     ok = await db_client.post(url, json=new_date(day, leaderId=kavya.id), headers=owner)
     assert ok.status_code == 201, ok.text
     month = (await db_client.get("/admin/calendar", params={"month": MONTH}, headers=owner)).json()
-    assert chip(month, ok.json()["id"])["leaderId"] == kavya.id
-    trips = {(t["leaderId"], t["date"]) for t in month["leaderTrips"]}
+    # `day` is in the next month when SOON is a month's last day (the fixture dates move daily).
+    later = (
+        await db_client.get(
+            "/admin/calendar", params={"month": day.strftime("%Y-%m")}, headers=owner
+        )
+    ).json()
+    assert chip(later, ok.json()["id"])["leaderId"] == kavya.id
+    trips = {(t["leaderId"], t["date"]) for m in (month, later) for t in m["leaderTrips"]}
     assert (tenzin.id, SOON.isoformat()) in trips and (kavya.id, day.isoformat()) in trips
     assert {lead["slug"] for lead in month["leaders"]} == {"tenzin", "kavya"}
     unknown = await db_client.post(
