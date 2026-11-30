@@ -76,6 +76,8 @@ async def record(
     client_name: str | None,
     client_version: str | None,
     user_agent: str | None,
+    user_id: str | None = None,
+    client_id: str | None = None,
 ) -> None:
     row = McpRequest(
         method=method,
@@ -88,6 +90,8 @@ async def record(
         client_name=label(client_name),
         client_version=label(client_version),
         user_agent=label(user_agent),
+        user_id=user_id,
+        client_id=client_id,
     )
     try:
         async with sessions() as db:

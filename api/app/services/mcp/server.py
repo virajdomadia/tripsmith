@@ -20,6 +20,12 @@ function log, so a flood can't fill the table.
 
 4.0.5: the `plan-a-trip` prompt (`services/mcp/prompts.py`). `prompts/get` goes through the same
 limit and log as a tool call; listing tools or prompts is free.
+
+4.2: a second instance serves `/mcp/account` behind OAuth 2.1 (`services/oauth.py`, the SDK's
+auth routes and bearer middleware). Its calls are limited per connection (`mcp-acct:{grant}`,
+fail closed) instead of per address, and its log rows name the user and the client. The signed-in
+user's role picks the tools: a customer gets the public tools plus their own, an owner the
+public tools only until 4.3. `/mcp` itself is unchanged.
 """
 
 import datetime as dt
@@ -28,10 +34,16 @@ import logging
 import math
 import time
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, cast
 
 from fastapi import FastAPI
 from mcp.server import MCPServer
+from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser, BearerAuthBackend
+from mcp.server.auth.provider import ProviderTokenVerifier
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.context import ServerRequestContext
 from mcp.server.mcpserver import Context
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -39,29 +51,39 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import (
     CallToolResult,
     GetPromptResult,
+    ListToolsResult,
+    PaginatedRequestParams,
     Prompt,
     PromptArgument,
     PromptMessage,
     TextContent,
 )
 from mcp.types import Tool as MCPTool
+from pydantic import AnyHttpUrl
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import Settings
 from app.infra.client_ip import client_ip
 from app.infra.db import DatabaseNotConfigured, session_factory
 from app.infra.ratelimit import RateLimiter
+from app.models import User
 from app.services.ai.tools import ToolContext
 from app.services.analytics import ist_today
 from app.services.enquiries import hash_ip
 from app.services.mcp import adapter, prompts
 from app.services.mcp import log as mcp_log
+from app.services.oauth import TripsmithOAuth
 
 log = logging.getLogger(__name__)
 
 SERVER_NAME = "tripsmith"
 PATH = "/mcp"
+ACCOUNT_PATH = "/mcp/account"
 
 # Vercel's system variables (set on every deployment): the production domain (the shortest
 # custom one), this deployment's own URL and the branch alias. Hosts only, no scheme.
@@ -100,6 +122,12 @@ REFUSED = -32000  # JSON-RPC server error: a refused prompts/get (tools answer w
 MCP_LIMIT = 300  # tool calls per address per hour (R36)
 MCP_SITE_LIMIT = 3000  # review 2026-11-27 (L4): all addresses together, per hour
 HOUR = 3600
+# 4.2: per connection (OAuth grant). Assistants call from shared servers, so never per address.
+ACCOUNT_LIMIT = 600
+# Per address on the unauthenticated OAuth endpoints that write (a client row, tokens).
+REGISTER_LIMIT, TOKEN_LIMIT = 20, 120
+SIGNED_OUT = "Your Tripsmith connection has ended. Reconnect Tripsmith in your assistant."
+NO_TOOL = "There is no tool called {name!r} for this account."
 
 
 # Review 2026-11-29 (UI/UX M2): the rules a model needs before its first call, not only after.
@@ -112,6 +140,23 @@ INSTRUCTIONS = (
     "only after they say yes. If they would rather fill in the form themselves, use "
     "startEnquiry. The public MCP creates nothing except an enquiry the customer confirms."
 )
+
+
+ACCOUNT_INSTRUCTIONS = INSTRUCTIONS + (
+    " This connection is signed in to a Tripsmith account. A customer can see and manage their "
+    "own bookings; every change is a preview first: show the customer its summary word for word "
+    "and call confirmAction with that summary unchanged only after they say yes. Payments always "
+    "happen on Tripsmith's site."
+)
+
+
+def public_api_url(settings: Settings, environ: Mapping[str, str]) -> str:
+    """The api's own public origin: the OAuth issuer, and `<it>/mcp/account` is the resource.
+    `API_PUBLIC_URL` wins; on Vercel the production domain; locally the dev server."""
+    if settings.api_public_url:
+        return settings.api_public_url.rstrip("/")
+    host = environ.get("VERCEL_PROJECT_PRODUCTION_URL") if environ.get("VERCEL") else None
+    return f"https://{host}" if host else "http://localhost:8000"
 
 
 def too_many(retry_after: int, site_url: str) -> str:
@@ -127,20 +172,47 @@ class TripsmithServer(MCPServer):
     """The SDK server with Tripsmith's twelve tools, served from `adapter` rather than registered
     one by one, so their schemas are the chat's and every call goes through `run_tool`."""
 
-    def __init__(self, app: FastAPI) -> None:
-        super().__init__(name=SERVER_NAME, version=_version(), instructions=INSTRUCTIONS)
+    def __init__(self, app: FastAPI, *, provider: TripsmithOAuth | None = None) -> None:
+        auth = None
+        if provider is not None:
+            issuer = provider.resource.removesuffix(ACCOUNT_PATH)
+            docs = f"{app.state.settings.site_url.rstrip('/')}/developers"
+            # Strings, not AnyHttpUrl: a path-less issuer must keep no trailing slash (RFC 8414
+            # compares it exactly).
+            auth = AuthSettings.model_validate(
+                {
+                    "issuer_url": issuer,
+                    "resource_server_url": provider.resource,
+                    "validate_token_resource": True,
+                    "service_documentation_url": docs,
+                    "client_registration_options": ClientRegistrationOptions(enabled=True),
+                    "revocation_options": RevocationOptions(enabled=True),
+                }
+            )
+        super().__init__(
+            name=SERVER_NAME,
+            version=_version(),
+            instructions=ACCOUNT_INSTRUCTIONS if provider else INSTRUCTIONS,
+            auth_server_provider=provider,
+            auth=auth,
+        )
         self._app = app
+        self._account = provider is not None
 
     async def list_tools(self) -> list[MCPTool]:
-        return [
-            MCPTool(
-                name=t.name,
-                description=t.description,
-                input_schema=t.input_schema,
-                annotations=t.annotations,
-            )
-            for t in adapter.tool_list()
-        ]
+        return _listed(adapter.tool_list())
+
+    async def _handle_list_tools(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, ctx: ServerRequestContext[Any], params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        """`/mcp/account` lists by the signed-in user's role; `/mcp` lists the public tools."""
+        if not self._account:
+            return ListToolsResult(tools=await self.list_tools())
+        request = ctx.request if isinstance(ctx.request, Request) else None
+        sessions = self._sessions(self._app.state.settings)
+        async with sessions() as db:
+            caller = await _caller(db, request)
+        return ListToolsResult(tools=_listed(tools_for(caller)))
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
@@ -150,9 +222,16 @@ class TripsmithServer(MCPServer):
         request = _http_request(context)
         ip = client_ip(request) if request is not None else "unknown"
         limiter: RateLimiter = self._app.state.rate_limiter
-        refusal = await _refusal(limiter, ip, settings.site_url)
+        token = _token(request) if self._account else None
+        if self._account and token is None:  # the bearer middleware lets none through; belt
+            return _result({"error": SIGNED_OUT})
+        refusal = (
+            await _account_refusal(limiter, token.grant_id, settings.site_url)
+            if token is not None
+            else await _refusal(limiter, ip, settings.site_url)
+        )
         if refusal is not None:
-            log.warning("MCP %s refused for an address: %s", name, refusal)
+            log.warning("MCP %s refused: %s", name, refusal)
             return _result({"error": refusal})
 
         try:
@@ -170,12 +249,20 @@ class TripsmithServer(MCPServer):
             ip=ip,
             client_name=_client_name(context, request),
         )
-        async with sessions() as db:  # committed only by submit_enquiry (confirmEnquiry)
+        async with sessions() as db:  # committed only by a write tool's own service
             ctx = ToolContext(db=db, today=ist_today(now), now=now)
-            payload = await adapter.call(ctx, settings.site_url, name, arguments, deps)
+            caller = await _caller(db, request) if self._account else None
+            if self._account and caller is None:
+                payload: dict[str, Any] = {"error": SIGNED_OUT}
+            elif name not in {t.name for t in tools_for(caller)}:
+                payload = {"error": NO_TOOL.format(name=name)}
+            else:
+                payload = await adapter.call(ctx, settings.site_url, name, arguments, deps)
 
         error = str(payload["error"]) if "error" in payload else None
-        await self._record(sessions, context, ip, "tools/call", name, arguments, started, error)
+        await self._record(
+            sessions, context, ip, "tools/call", name, arguments, started, error, token
+        )
         return _result(payload)
 
     async def list_prompts(self) -> list[Prompt]:
@@ -216,7 +303,9 @@ class TripsmithServer(MCPServer):
         except DatabaseNotConfigured:
             pass  # the prompt needs no database; there is just nowhere to log it
         else:
-            await self._record(sessions, context, ip, "prompts/get", name, args, started, None)
+            await self._record(
+                sessions, context, ip, "prompts/get", name, args, started, None, _token(request)
+            )
         return GetPromptResult(
             description=prompts.DESCRIPTION,
             messages=[PromptMessage(role="user", content=TextContent(type="text", text=text))],
@@ -232,6 +321,7 @@ class TripsmithServer(MCPServer):
         args: dict[str, Any],
         started: float,
         error: str | None,
+        token: "Token | None" = None,
     ) -> None:
         settings: Settings = self._app.state.settings
         request = _http_request(context)
@@ -248,12 +338,72 @@ class TripsmithServer(MCPServer):
             client_name=client_name,
             client_version=client_version,
             user_agent=request.headers.get("user-agent") if request is not None else None,
+            user_id=token.user_id if token else None,
+            client_id=token.client_id if token else None,
         )
 
     def _sessions(self, settings: Settings) -> async_sessionmaker[AsyncSession]:
         """Tests point MCP at their database with `app.state.mcp_sessions` (MCP calls don't go
         through FastAPI's dependencies, so `get_session` overrides don't reach them)."""
         return getattr(self._app.state, "mcp_sessions", None) or session_factory(settings)
+
+
+@dataclass(frozen=True)
+class Token:
+    """Who is calling `/mcp/account`, from the access token the bearer middleware checked."""
+
+    user_id: str
+    grant_id: str
+    client_id: str
+
+
+@dataclass(frozen=True)
+class Caller:
+    user: User
+    token: Token
+
+
+def _token(request: Request | None) -> Token | None:
+    user = request.scope.get("user") if request is not None else None
+    if not isinstance(user, AuthenticatedUser):
+        return None
+    access = user.access_token
+    grant = (access.claims or {}).get("grant")
+    if not access.subject or not grant:
+        return None
+    return Token(user_id=access.subject, grant_id=str(grant), client_id=access.client_id)
+
+
+async def _caller(db: AsyncSession, request: Request | None) -> Caller | None:
+    token = _token(request)
+    user = await db.get(User, token.user_id) if token else None
+    return Caller(user, token) if user is not None and token is not None else None
+
+
+def tools_for(caller: Caller | None) -> list[adapter.McpTool]:
+    """The tools a caller sees: everyone the public ones (owner tools arrive in 4.3)."""
+    return adapter.tool_list()
+
+
+def _listed(tools: list[adapter.McpTool]) -> list[MCPTool]:
+    return [
+        MCPTool(
+            name=t.name,
+            description=t.description,
+            input_schema=t.input_schema,
+            annotations=t.annotations,
+        )
+        for t in tools
+    ]
+
+
+async def _account_refusal(limiter: RateLimiter, grant_id: str, site_url: str) -> str | None:
+    hit = await limiter.hit(f"mcp-acct:{grant_id}", limit=ACCOUNT_LIMIT, window_seconds=HOUR)
+    if hit.degraded:
+        return LIMITER_DOWN.format(site_url=site_url)
+    if not hit.allowed:
+        return too_many(hit.retry_after, site_url)
+    return None
 
 
 async def _refusal(limiter: RateLimiter, ip: str, site_url: str) -> str | None:
@@ -308,24 +458,79 @@ def _result(payload: dict[str, Any]) -> CallToolResult:
     )
 
 
+class _IpLimited:
+    """`inner` behind a per-address limit on POST (fail closed, like every MCP limit). A class,
+    not a function: Starlette would treat a function endpoint as a request handler."""
+
+    def __init__(self, app: FastAPI, inner: ASGIApp, key: str, limit: int) -> None:
+        self.app, self.inner, self.key, self.limit = app, inner, key, limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "POST":
+            ip = client_ip(Request(scope))
+            limiter: RateLimiter = self.app.state.rate_limiter
+            hit = await limiter.hit(f"{self.key}:{ip}", limit=self.limit, window_seconds=HOUR)
+            if hit.degraded or not hit.allowed:
+                body = {"error": "temporarily_unavailable", "error_description": "Try again later"}
+                headers = {"Retry-After": str(max(1, hit.retry_after)), "Cache-Control": "no-store"}
+                await JSONResponse(body, status_code=429, headers=headers)(scope, receive, send)
+                return
+        await self.inner(scope, receive, send)
+
+
 def mount(
     app: FastAPI, settings: Settings, environ: Mapping[str, str]
-) -> StreamableHTTPSessionManager:
-    """Add POST/GET/DELETE /mcp to `app`; return the session manager the lifespan must run."""
+) -> tuple[StreamableHTTPSessionManager, StreamableHTTPSessionManager]:
+    """Add /mcp, and (4.2) /mcp/account with its OAuth routes, to `app`; return the two session
+    managers the lifespan must run."""
+    security = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts(settings, environ),
+        allowed_origins=allowed_origins(environ),
+    )
     server = TripsmithServer(app)
     sub = server.streamable_http_app(
         streamable_http_path=PATH,
         stateless_http=True,
         json_response=True,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=allowed_hosts(settings, environ),
-            allowed_origins=allowed_origins(environ),
-        ),
+        transport_security=security,
     )
     # Without auth the SDK app is exactly one route; take it, not a Mount (no /mcp/ redirect).
     app.router.routes.extend(sub.routes)
-    return server.session_manager
+
+    resource = public_api_url(settings, environ) + ACCOUNT_PATH
+    provider = TripsmithOAuth(
+        lambda: server._sessions(app.state.settings),  # pyright: ignore[reportPrivateUsage]
+        lambda: app.state.settings,
+        resource,
+    )
+    account = TripsmithServer(app, provider=provider)
+    sub = account.streamable_http_app(
+        streamable_http_path=ACCOUNT_PATH,
+        stateless_http=True,
+        json_response=True,
+        transport_security=security,
+    )
+    # The SDK puts the bearer check in the sub-app's middleware, which taking its routes would
+    # drop; wrap the one MCP route in it instead.
+    backend = BearerAuthBackend(
+        ProviderTokenVerifier(cast(Any, provider)), resource_server_url=AnyHttpUrl(resource)
+    )
+    for route in sub.routes:
+        if not isinstance(route, Route):
+            continue
+        inner: ASGIApp = route.app
+        if route.path == ACCOUNT_PATH:
+            inner = AuthenticationMiddleware(AuthContextMiddleware(inner), backend=backend)
+        elif route.path == "/register":
+            inner = _IpLimited(app, inner, "oauth-register", REGISTER_LIMIT)
+        elif route.path == "/token":
+            inner = _IpLimited(app, inner, "oauth-token", TOKEN_LIMIT)
+        methods = sorted(route.methods) if route.methods else None
+        app.router.routes.append(
+            Route(route.path, endpoint=inner, methods=methods, include_in_schema=False)
+        )
+    return server.session_manager, account.session_manager
 
 
 def _version() -> str:

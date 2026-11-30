@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     # Extra Host values /mcp accepts, comma-separated, on top of Vercel's own deployment hosts
     # (services/mcp/server.allowed_hosts). Unset is fine on Vercel; tests set it.
     mcp_hosts: str = ""
+    # 4.2: the api's public origin (OAuth issuer; `<it>/mcp/account` is the token resource),
+    # e.g. https://tripsmith-api.virajdomadia.com. Unset on Vercel = the production domain.
+    api_public_url: str = ""
 
     @model_validator(mode="before")
     @classmethod

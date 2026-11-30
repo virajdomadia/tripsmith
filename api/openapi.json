@@ -5867,6 +5867,68 @@
         "title": "ConciergeWeek",
         "type": "object"
       },
+      "ConsentAnswer": {
+        "properties": {
+          "allow": {
+            "title": "Allow",
+            "type": "boolean"
+          },
+          "request": {
+            "maxLength": 4000,
+            "minLength": 10,
+            "title": "Request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request",
+          "allow"
+        ],
+        "title": "ConsentAnswer",
+        "type": "object"
+      },
+      "ConsentRedirect": {
+        "properties": {
+          "redirectTo": {
+            "description": "The app's redirect URI with `code` or `error`",
+            "title": "Redirectto",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirectTo"
+        ],
+        "title": "ConsentRedirect",
+        "type": "object"
+      },
+      "ConsentRequest": {
+        "description": "What the consent page shows about a signed authorization request.",
+        "properties": {
+          "clientName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the app calls itself (self-reported)",
+            "title": "Clientname"
+          },
+          "redirectHost": {
+            "description": "Where the app sends you back, e.g. chatgpt.com",
+            "title": "Redirecthost",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientName",
+          "redirectHost"
+        ],
+        "title": "ConsentRequest",
+        "type": "object"
+      },
       "ConversationList": {
         "properties": {
           "counts": {
@@ -22260,6 +22322,91 @@
         "summary": "Get Meta",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/oauth/consent": {
+      "post": {
+        "operationId": "answerConsent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRedirect"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope (06 C0)"
+          }
+        },
+        "summary": "Post Consent",
+        "tags": [
+          "oauth"
+        ]
+      }
+    },
+    "/oauth/request": {
+      "get": {
+        "operationId": "getConsentRequest",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "r",
+            "required": true,
+            "schema": {
+              "maxLength": 4000,
+              "minLength": 10,
+              "title": "R",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRequest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope (06 C0)"
+          }
+        },
+        "summary": "Get Request",
+        "tags": [
+          "oauth"
         ]
       }
     },
