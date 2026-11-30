@@ -5867,6 +5867,67 @@
         "title": "ConciergeWeek",
         "type": "object"
       },
+      "ConnectedApp": {
+        "properties": {
+          "connectedAt": {
+            "format": "date-time",
+            "title": "Connectedat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastusedat"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the app calls itself (self-reported)",
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "connectedAt",
+          "lastUsedAt"
+        ],
+        "title": "ConnectedApp",
+        "type": "object"
+      },
+      "ConnectedApps": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectedApp"
+            },
+            "title": "Apps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "apps"
+        ],
+        "title": "ConnectedApps",
+        "type": "object"
+      },
       "ConsentAnswer": {
         "properties": {
           "allow": {
@@ -16769,6 +16830,75 @@
         "summary": "Get Account Voucher",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/account/connected-apps": {
+      "get": {
+        "operationId": "listConnectedApps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectedApps"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope (06 C0)"
+          }
+        },
+        "summary": "Get Connected Apps",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/account/connected-apps/{grant_id}": {
+      "delete": {
+        "operationId": "disconnectApp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "maxLength": 40,
+              "minLength": 1,
+              "pattern": "^[a-z0-9]+$",
+              "title": "Grant Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope (06 C0)"
+          }
+        },
+        "summary": "Delete Connected App",
+        "tags": [
+          "account"
         ]
       }
     },

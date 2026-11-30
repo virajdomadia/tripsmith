@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Container } from '@/components/site/Container';
 import { SignInForm } from '@/components/site/account/SignInForm';
+import { safeAccountNext } from '@/lib/auth/gate';
 import { DEMO_TRAVELLER } from '@/lib/reviews';
 
 type Search = Record<string, string | string[] | undefined>;
@@ -17,7 +18,10 @@ export default async function AccountSignInPage({
 }: {
   searchParams: Promise<Search>;
 }) {
-  const signedOut = (await searchParams).signedout === '1';
+  const sp = await searchParams;
+  const signedOut = sp.signedout === '1';
+  // MCP 4.2: from the consent page, the code brings the customer back to it.
+  const next = typeof sp.next === 'string' ? safeAccountNext(sp.next) : undefined;
   return (
     <Container className="grid max-w-[480px] gap-6 pt-10 pb-16 sm:pt-16">
       <header>
@@ -29,7 +33,7 @@ export default async function AccountSignInPage({
       </header>
 
       <section className="rounded-card border border-line bg-bg p-5 shadow-lift sm:p-6">
-        <SignInForm signedOut={signedOut} />
+        <SignInForm signedOut={signedOut} next={next} />
       </section>
 
       <p className="rounded-btn border border-line bg-bg2 px-3.5 py-2.5 text-[13px] leading-relaxed text-ink2">

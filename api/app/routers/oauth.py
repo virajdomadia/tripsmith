@@ -8,17 +8,23 @@ visitor's session cookie. Consent goes by the site session itself (`current_sess
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ApiError
 from app.infra.cache import NO_STORE
 from app.infra.db import get_session
-from app.models import Session
+from app.models import Session, User
 from app.routers.site.guards import same_origin_write
-from app.schemas.oauth import ConsentAnswer, ConsentRedirect, ConsentRequest
+from app.schemas.oauth import (
+    ConnectedApp,
+    ConnectedApps,
+    ConsentAnswer,
+    ConsentRedirect,
+    ConsentRequest,
+)
 from app.services import oauth
-from app.services.auth.deps import current_session
+from app.services.auth.deps import current_session, require_user
 
 router = APIRouter(prefix="/oauth", tags=["oauth"], dependencies=[Depends(same_origin_write)])
 
@@ -50,3 +56,41 @@ async def post_consent(
     if session is None:
         raise ApiError("unauthorized", "Sign in to continue")
     return ConsentRedirect(redirect_to=await oauth.approve(db, session.user, payload.request, keys))
+
+
+# --- Connected apps (on My trips and in the admin) ---------------------------------------------
+
+apps_router = APIRouter(
+    prefix="/account/connected-apps", tags=["account"], dependencies=[Depends(same_origin_write)]
+)
+
+
+@apps_router.get("", operation_id="listConnectedApps", response_model_by_alias=True)
+async def get_connected_apps(
+    response: Response,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> ConnectedApps:
+    response.headers.update(NO_STORE)
+    rows = await oauth.connected_apps(db, user.id)
+    return ConnectedApps(
+        apps=[
+            ConnectedApp(id=g.id, name=name, connected_at=g.created_at, last_used_at=g.last_used_at)
+            for g, name in rows
+        ]
+    )
+
+
+@apps_router.delete(
+    "/{grant_id}",
+    operation_id="disconnectApp",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def delete_connected_app(
+    grant_id: Annotated[str, Path(min_length=1, max_length=40, pattern=r"^[a-z0-9]+$")],
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    await oauth.revoke_grant(db, user.id, grant_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers=NO_STORE)

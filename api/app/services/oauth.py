@@ -416,3 +416,32 @@ async def describe(db: AsyncSession, blob: str, keys: Keys) -> tuple[str | None,
     if req is None or client is None:
         raise ApiError("validation", REQUEST_GONE, reason="request_gone")
     return client.name, urlparse(req["redirect_uri"]).netloc or req["redirect_uri"]
+
+
+async def connected_apps(db: AsyncSession, user_id: str) -> list[tuple[OAuthGrant, str | None]]:
+    """The user's live connections, newest first, each with the client's self-reported name."""
+    rows = await db.execute(
+        select(OAuthGrant, OAuthClient.name)
+        .join(OAuthClient, OAuthClient.id == OAuthGrant.client_id)
+        .where(OAuthGrant.user_id == user_id, OAuthGrant.revoked_at.is_(None))
+        .order_by(OAuthGrant.created_at.desc())
+    )
+    return [(grant, name) for grant, name in rows.tuples()]
+
+
+async def revoke_grant(db: AsyncSession, user_id: str, grant_id: str) -> None:
+    """Disconnect: every token of the grant stops at once. 404 when it isn't the user's."""
+    done = await db.execute(
+        update(OAuthGrant)
+        .where(
+            OAuthGrant.id == grant_id,
+            OAuthGrant.user_id == user_id,
+            OAuthGrant.revoked_at.is_(None),
+        )
+        .values(revoked_at=_now())
+        .returning(OAuthGrant.id)
+    )
+    if done.first() is None:
+        await db.rollback()
+        raise ApiError("not_found", "No connected app with that id on your account")
+    await db.commit()

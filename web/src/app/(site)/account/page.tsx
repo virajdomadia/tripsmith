@@ -5,6 +5,7 @@ import { Container } from '@/components/site/Container';
 import { ActiveTabIntoView } from '@/components/site/account/ActiveTabIntoView';
 import { SavedRefresh } from '@/components/site/account/SavedRefresh';
 import { SavedTrips } from '@/components/site/account/SavedTrips';
+import { APPS_NOTICE, ConnectedApps } from '@/components/site/account/ConnectedApps';
 import { TripRow } from '@/components/site/account/TripRow';
 import { WaitlistList } from '@/components/site/account/WaitlistList';
 import { groupTrips, type Tab, TABS } from '@/lib/account';
@@ -44,13 +45,19 @@ const EMPTY: Record<Tab, string> = {
 export default async function AccountPage({ searchParams }: { searchParams: Promise<Search> }) {
   let trips;
   let saved;
+  let apps;
   try {
-    [trips, saved] = await Promise.all([
+    [trips, saved, apps] = await Promise.all([
       api('/account/bookings', { auth: true }),
       // P1. An api from before P1 (the web/api deploy race) has no saved list: show none.
       api('/account/saved', { auth: true }).catch((e: unknown) => {
         if (e instanceof ApiRequestError && e.status === 401) throw e;
         return { items: [], max: 60 };
+      }),
+      // MCP 4.2. Same deploy-race guard: an older api has no connected apps.
+      api('/account/connected-apps', { auth: true }).catch((e: unknown) => {
+        if (e instanceof ApiRequestError && e.status === 401) throw e;
+        return { apps: [] };
       }),
     ]);
   } catch (e) {
@@ -166,6 +173,14 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           )}
         </>
       )}
+
+      <div className="mt-12">
+        <ConnectedApps
+          apps={apps.apps}
+          to="account"
+          notice={typeof sp.apps === 'string' ? APPS_NOTICE[sp.apps] : undefined}
+        />
+      </div>
 
       <p className="mt-10 rounded-btn border border-line bg-bg2 px-3.5 py-2.5 text-[13px] leading-relaxed text-ink2">
         <b className="font-bold text-ink">Demo site.</b> Payments here are Razorpay test payments,

@@ -147,6 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(meta.router)
     app.include_router(auth.router)
     app.include_router(oauth.router)
+    app.include_router(oauth.apps_router)
     app.include_router(admin_bookings.router)
     app.include_router(admin_dashboard.router)
     app.include_router(admin_destinations.router)
