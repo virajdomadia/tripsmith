@@ -2061,6 +2061,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/oauth/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Consent */
+        post: operations["answerConsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Request */
+        get: operations["getConsentRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages": {
         parameters: {
             query?: never;
@@ -4865,6 +4899,37 @@ export interface components {
              * @description Tokens in + out across this week's conversations
              */
             tokens: number;
+        };
+        /** ConsentAnswer */
+        ConsentAnswer: {
+            /** Allow */
+            allow: boolean;
+            /** Request */
+            request: string;
+        };
+        /** ConsentRedirect */
+        ConsentRedirect: {
+            /**
+             * Redirectto
+             * @description The app's redirect URI with `code` or `error`
+             */
+            redirectTo: string;
+        };
+        /**
+         * ConsentRequest
+         * @description What the consent page shows about a signed authorization request.
+         */
+        ConsentRequest: {
+            /**
+             * Clientname
+             * @description What the app calls itself (self-reported)
+             */
+            clientName: string | null;
+            /**
+             * Redirecthost
+             * @description Where the app sends you back, e.g. chatgpt.com
+             */
+            redirectHost: string;
         };
         /** ConversationList */
         ConversationList: {
@@ -13572,6 +13637,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Meta"];
+                };
+            };
+            /** @description Error envelope (06 C0) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    answerConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentRedirect"];
+                };
+            };
+            /** @description Error envelope (06 C0) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    getConsentRequest: {
+        parameters: {
+            query: {
+                r: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentRequest"];
                 };
             };
             /** @description Error envelope (06 C0) */

@@ -25,7 +25,7 @@ from app.middleware import (
     RequestIdMiddleware,
     SecurityHeadersMiddleware,
 )
-from app.routers import auth
+from app.routers import auth, oauth
 from app.routers.admin import bookings as admin_bookings
 from app.routers.admin import calendar as admin_calendar
 from app.routers.admin import conversations as admin_conversations
@@ -101,7 +101,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # v4: /mcp needs the MCP SDK's session manager running, and the SDK's own (sub-app) lifespan
     # never runs inside FastAPI, so it is entered here.
     try:
-        async with app.state.mcp_session_manager.run():
+        async with (
+            app.state.mcp_session_manager.run(),
+            app.state.mcp_account_session_manager.run(),  # 4.2: /mcp/account
+        ):
             yield
     finally:
         await dispose_engine()
@@ -143,6 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(meta.router)
     app.include_router(auth.router)
+    app.include_router(oauth.router)
     app.include_router(admin_bookings.router)
     app.include_router(admin_dashboard.router)
     app.include_router(admin_destinations.router)
@@ -171,7 +175,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(waitlist.router)
     app.include_router(chat.router)
     app.include_router(site_alerts.router)
-    app.state.mcp_session_manager = mcp_server.mount(app, settings, os.environ)  # v4: /mcp
+    # v4: /mcp; 4.2: /mcp/account and its OAuth routes
+    managers = mcp_server.mount(app, settings, os.environ)
+    app.state.mcp_session_manager, app.state.mcp_account_session_manager = managers
 
     # Dev only: `scripts/seed.py --local` mirrors photos to api/.seed-photos (gitignored, never
     # deployed) and points image URLs here; on Vercel photos come from Blob. `check_dir=False`

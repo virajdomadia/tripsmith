@@ -32,3 +32,6 @@ class McpRequest(IdMixin, CreatedMixin, Base):
     ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
     error: Mapped[str | None] = mapped_column(Text)
     ip_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    # 4.2: who called /mcp/account (no FK: a diagnostic log outlives users and clients).
+    user_id: Mapped[str | None] = mapped_column(Text)
+    client_id: Mapped[str | None] = mapped_column(Text)
