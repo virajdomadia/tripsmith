@@ -77,7 +77,7 @@ from app.services import pending_actions
 from app.services.ai.tools import ToolContext
 from app.services.analytics import ist_today
 from app.services.enquiries import hash_ip
-from app.services.mcp import account, adapter, prompts
+from app.services.mcp import account, adapter, owner, prompts
 from app.services.mcp import log as mcp_log
 from app.services.oauth import TripsmithOAuth
 
@@ -265,6 +265,10 @@ class TripsmithServer(MCPServer):
                 act = pending_actions.Ctx(state=self._app.state, today=ctx.today, now=now)
                 api_url = self._app.state.api_public_url
                 payload = await account.call(db, who, name, arguments, act, api_url)
+            elif caller is not None and name in owner.NAMES:
+                act = pending_actions.Ctx(state=self._app.state, today=ctx.today, now=now)
+                api_url = self._app.state.api_public_url
+                payload = await owner.call(db, caller.token, name, arguments, act, api_url)
             else:
                 payload = await adapter.call(ctx, settings.site_url, name, arguments, deps)
 
@@ -390,10 +394,12 @@ async def _caller(db: AsyncSession, request: Request | None) -> Caller | None:
 
 
 def tools_for(caller: Caller | None) -> list[adapter.McpTool]:
-    """The tools a caller sees: everyone the public ones; a signed-in customer their own too.
-    An owner gets the public tools only until 4.3 brings the owner tools."""
+    """The tools a caller sees: everyone the public ones; a signed-in customer or owner their
+    own too (4.3: the owner's)."""
     if caller is not None and caller.user.role == UserRole.CUSTOMER:
         return [*adapter.tool_list(), *account.tool_list()]
+    if caller is not None and caller.user.role == UserRole.OWNER:
+        return [*adapter.tool_list(), *owner.tool_list()]
     return adapter.tool_list()
 
 

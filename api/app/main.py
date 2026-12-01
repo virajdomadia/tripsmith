@@ -34,6 +34,7 @@ from app.routers.admin import coupons as admin_coupons
 from app.routers.admin import dashboard as admin_dashboard
 from app.routers.admin import destinations as admin_destinations
 from app.routers.admin import enquiries as admin_enquiries
+from app.routers.admin import exports as admin_exports
 from app.routers.admin import leaders as admin_leaders
 from app.routers.admin import package_images as admin_package_images
 from app.routers.admin import packages as admin_packages
@@ -161,6 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_counter.router)
     app.include_router(admin_calendar.router)
     app.include_router(admin_reports.router)
+    app.include_router(admin_exports.router)
     app.include_router(catalog.router)
     app.include_router(compare.router)
     app.include_router(site_leaders.router)
