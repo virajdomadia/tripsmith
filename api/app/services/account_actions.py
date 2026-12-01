@@ -188,7 +188,9 @@ async def run_cancellation(
     asked = await cancel_and_notify(
         db, ctx.state, user, args["ref"], args["reason"], today=ctx.today
     )
-    return {"ref": args["ref"], "cancellation": asked.model_dump(mode="json", by_alias=True)}
+    shown = asked.model_dump(mode="json", by_alias=True)
+    shown["customerWrote"] = shown.pop("reason")  # spec: customer-written text is labelled
+    return {"ref": args["ref"], "cancellation": shown}
 
 
 async def plan_change(db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx) -> Plan:
@@ -257,7 +259,9 @@ async def run_review(
 ) -> dict[str, Any]:
     payload = ReviewInput(rating=args["rating"], text=args["text"])
     review = await review_and_notify(db, ctx.state, user, args["ref"], payload)
-    return {"ref": args["ref"], "review": review.model_dump(mode="json", by_alias=True)}
+    shown = review.model_dump(mode="json", by_alias=True)
+    shown["customerWrote"] = shown.pop("text")
+    return {"ref": args["ref"], "review": shown}
 
 
 ACTIONS: dict[str, Action] = {

@@ -10,8 +10,10 @@ the storage and policy behind them (`OAuthAuthorizationServerProvider`):
 - `approve()` runs when the signed-in user clicks Allow: one grant per (user, client), the older
   one revoked, and a single-use code (5 minutes).
 - Tokens are opaque and stored as SHA-256 only: access 1 hour, refresh 30 days, rotated on every
-  use. A spent code or refresh token presented again revokes its whole grant (reuse detection),
-  as does `/revoke` or Connected apps.
+  use; a grant ends 7 days (owner) or 90 days (customer) after consent, however it is used.
+  A spent code or refresh token presented again revokes its whole grant (reuse detection),
+  as does `/revoke` or Connected apps. No grace window (review v4 L2): a client that retries a
+  refresh whose answer it lost presents a spent token, so the customer connects again.
 - Every token is bound to the one resource, `<api>/mcp/account`; another `resource` is refused.
 """
 
@@ -47,6 +49,7 @@ from app.errors import ApiError
 from app.infra.signing import Keys, matches
 from app.models import OAuthClient, OAuthGrant, User
 from app.models import OAuthToken as TokenRow
+from app.models.enums import UserRole
 from app.services.auth.sessions import hash_token
 
 log = logging.getLogger(__name__)
@@ -57,6 +60,10 @@ CODE_TTL = 300
 REQUEST_TTL = 600
 TOUCH_EVERY = dt.timedelta(minutes=5)  # how stale `last_used_at` may get (one UPDATE per 5 min)
 MAX_REDIRECTS = 5
+# Review v4 L6: both ride in the signed request, which the consent page caps at 4,000 characters.
+REDIRECT_MAX, STATE_MAX = 500, 1000
+# Review v4 L3: rotation never extends a connection past this; an owner's as their site session.
+OWNER_LIFETIME, CUSTOMER_LIFETIME = dt.timedelta(days=7), dt.timedelta(days=90)
 NAME_MAX = 80
 # Schemes a browser must never be sent to with a code in the URL.
 _BAD_SCHEMES = {"javascript", "data", "file", "vbscript", "about", "blob"}
@@ -152,6 +159,8 @@ class TripsmithOAuth:
             raise RegistrationError("invalid_redirect_uri", "Register 1 to 5 redirect URIs")
         for uri in uris:
             scheme, host = uri.scheme.lower(), (uri.host or "").lower()
+            if len(str(uri)) > REDIRECT_MAX:
+                raise RegistrationError("invalid_redirect_uri", "That redirect URI is too long")
             if scheme in _BAD_SCHEMES or (scheme == "http" and host not in _LOOPBACK):
                 raise RegistrationError(
                     "invalid_redirect_uri", "Redirect URIs must use https (http only on localhost)"
@@ -173,6 +182,8 @@ class TripsmithOAuth:
         resource = params.resource or self.resource
         if not same_resource(resource, self.resource):
             raise AuthorizeError("invalid_target", f"Tokens here are only for {self.resource}")
+        if params.state and len(params.state) > STATE_MAX:
+            raise AuthorizeError("invalid_request", f"Keep state to {STATE_MAX} characters")
         settings = self._settings()
         secret = settings.session_secret.get_secret_value() if settings.session_secret else ""
         if not secret:
@@ -302,8 +313,9 @@ class TripsmithOAuth:
     ) -> tuple[TokenRow, OAuthGrant] | None:
         """The live grant's row for `token` (spent rows included: the spender detects reuse)."""
         query = (
-            select(TokenRow, OAuthGrant)
+            select(TokenRow, OAuthGrant, User.role)
             .join(OAuthGrant, OAuthGrant.id == TokenRow.grant_id)
+            .join(User, User.id == OAuthGrant.user_id)
             .where(
                 TokenRow.token_hash == hash_token(token),
                 TokenRow.kind == kind,
@@ -314,7 +326,11 @@ class TripsmithOAuth:
             query = query.where(OAuthGrant.client_id == client_id)
         async with self._sessions()() as db:
             found = (await db.execute(query)).first()
-        return (found[0], found[1]) if found else None
+        if found is None:
+            return None
+        row, grant, role = found
+        lifetime = OWNER_LIFETIME if role == UserRole.OWNER else CUSTOMER_LIFETIME
+        return (row, grant) if grant.created_at > _now() - lifetime else None
 
     async def _spend(
         self, row_id: str, grant_id: str, scopes: list[str], resource: str | None, reused: str
@@ -369,15 +385,17 @@ async def approve(db: AsyncSession, user: User, blob: str, keys: Keys) -> str:
     if req is None or client is None:
         raise ApiError("validation", REQUEST_GONE, reason="request_gone")
     now = _now()
-    await db.execute(
-        update(OAuthGrant)
-        .where(
-            OAuthGrant.user_id == user.id,
-            OAuthGrant.client_id == client.id,
-            OAuthGrant.revoked_at.is_(None),
-        )
-        .values(revoked_at=now)
+    # UI review v4 M1: an assistant registers afresh on every connect, so the same app is the
+    # same name and callback, not the same client id: one live connection per app.
+    live = await db.execute(
+        select(OAuthGrant.id, OAuthClient.name, OAuthClient.info)
+        .join(OAuthClient, OAuthClient.id == OAuthGrant.client_id)
+        .where(OAuthGrant.user_id == user.id, OAuthGrant.revoked_at.is_(None))
     )
+    app = (client.name, client.info.get("redirect_uris"))
+    same = [g for g, name, info in live.tuples() if (name, info.get("redirect_uris")) == app]
+    if same:
+        await db.execute(update(OAuthGrant).where(OAuthGrant.id.in_(same)).values(revoked_at=now))
     # Upkeep, as sessions do on sign-in: expired codes and tokens are of no use to anyone.
     await db.execute(delete(TokenRow).where(TokenRow.expires_at < now))
     grant = OAuthGrant(user_id=user.id, client_id=client.id)

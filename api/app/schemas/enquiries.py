@@ -4,6 +4,7 @@ must agree with every rule here — tests/fixtures/enquiry_cases.json is run by 
 import datetime as dt
 import math
 import re
+import unicodedata
 from typing import Annotated, Self
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
@@ -21,6 +22,15 @@ PHONE_MESSAGE = "Enter a 10-digit Indian mobile number"
 # C0 + DEL + C1 controls and the Unicode line/paragraph separators: a name is one line of text,
 # and it lands in the owner email's subject (services/email/render.py).
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_JOINERS = {chr(0x200C), chr(0x200D)}  # zero-width (non-)joiner: emoji and Indian scripts need them
+
+
+def visible(v: str) -> str:
+    """`v` without format characters (bidi overrides, zero-width space, the tag block), which hide
+    text from whoever reads or approves it (review v4 M1). Joiners stay."""
+    return "".join(c for c in v if c in _JOINERS or unicodedata.category(c) != "Cf")
+
+
 NAME_CONTROL_MESSAGE = "Enter your name on one line, without special characters"
 # Review 2026-11-27 (L3): our email greets the name, so it must not read as a link or address
 # ("evil.example/refund", "a@b.in", "www.x", "refund.support"). A title or initial joined by a

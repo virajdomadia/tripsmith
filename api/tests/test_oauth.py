@@ -3,6 +3,7 @@ auth routes): dynamic registration, PKCE, the consent step, resource binding, ro
 reuse detection, revocation. Driven end to end through the app, as a real client would."""
 
 import base64
+import datetime as dt
 import hashlib
 import secrets
 from collections.abc import AsyncIterator
@@ -14,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.infra.db import get_session
@@ -25,6 +26,7 @@ from app.models.enums import UserRole
 from app.services import oauth
 from app.services.auth.cookie import COOKIE_NAME
 from app.services.auth.sessions import open_session
+from app.services.mcp import server
 from tests.settings import make_settings
 
 HOST = "tripsmith-api.test"
@@ -79,12 +81,12 @@ async def cookie_for(db: AsyncSession, who: User) -> dict[str, str]:
     return {"cookie": f"{COOKIE_NAME}={token}"}
 
 
-async def register(http: httpx2.AsyncClient, redirect: str = REDIRECT) -> str:
+async def register(http: httpx2.AsyncClient, redirect: str = REDIRECT, name: str = "Claude") -> str:
     res = await http.post(
         "/register",
         json={
             "redirect_uris": [redirect],
-            "client_name": "Claude",
+            "client_name": name,
             "token_endpoint_auth_method": "none",
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -105,12 +107,13 @@ async def authorize(
     *,
     resource: str = RESOURCE,
     redirect: str = REDIRECT,
+    state: str = "st-1",
 ) -> httpx2.Response:
     params = {
         "response_type": "code",
         "client_id": client_id,
         "redirect_uri": redirect,
-        "state": "st-1",
+        "state": state,
         "resource": resource,
         "code_challenge_method": "S256",
     }
@@ -138,9 +141,11 @@ class Connected:
     refresh: str
 
 
-async def connect(http: httpx2.AsyncClient, db: AsyncSession, who: User) -> Connected:
+async def connect(
+    http: httpx2.AsyncClient, db: AsyncSession, who: User, name: str = "Claude"
+) -> Connected:
     """Register → authorize (PKCE) → consent as `who` → exchange the code."""
-    client_id = await register(http)
+    client_id = await register(http, name=name)
     verifier, challenge = pkce()
     res = await authorize(http, client_id, challenge)
     assert res.status_code == 302, res.text
@@ -235,9 +240,7 @@ async def test_pkce_is_required(db_engine: AsyncEngine, db: AsyncSession) -> Non
     async with running(account_app(db_engine)) as http:
         client_id = await register(http)
         res = await authorize(http, client_id, None)  # no code_challenge
-        assert res.status_code == 302 and query(res.headers["location"])["error"] == (
-            "invalid_request"
-        )
+        assert res.status_code == 400 and res.json()["error"] == "invalid_request"
         verifier, challenge = pkce()
         res = await authorize(http, client_id, challenge)
         back = await consent(
@@ -332,8 +335,7 @@ async def test_token_for_another_resource(db_engine: AsyncEngine) -> None:
     async with running(account_app(db_engine)) as http:
         client_id = await register(http)
         res = await authorize(http, client_id, pkce()[1], resource="https://evil.example/mcp")
-    assert res.status_code == 302 and res.headers["location"].startswith(REDIRECT)
-    assert query(res.headers["location"])["error"] == "invalid_target"
+    assert res.status_code == 400 and res.json()["error"] == "invalid_target"  # no redirect (L1)
 
 
 async def test_a_token_bound_elsewhere_is_refused_at_the_resource(
@@ -452,13 +454,112 @@ class Refusing:
         return RateLimitResult(allowed=False, retry_after=60, degraded=self.degraded)
 
 
-async def test_register_and_token_are_rate_limited_per_ip(db_engine: AsyncEngine) -> None:
+async def test_register_and_token_refuse_over_a_limit_or_without_a_limiter(
+    db_engine: AsyncEngine,
+) -> None:
     app = account_app(db_engine)
     async with running(app) as http:
         for degraded in (False, True):  # over the limit, or no limiter: refused either way
             app.state.rate_limiter = Refusing(degraded)
             assert (await http.post("/register", json={})).status_code == 429
-            assert (await http.post("/token", data={})).status_code == 429
+            assert (await http.post("/token", data={"client_id": "c"})).status_code == 429
+
+
+class Recording:
+    """Allows everything; keeps each key it was asked about, with its limit."""
+
+    def __init__(self) -> None:
+        self.keys: dict[str, int] = {}
+
+    async def hit(self, key: str, *, limit: int, window_seconds: int) -> RateLimitResult:
+        self.keys[key] = limit
+        return RateLimitResult(allowed=True)
+
+
+async def test_oauth_limits_tolerate_an_assistants_shared_address(
+    db_engine: AsyncEngine, db: AsyncSession
+) -> None:
+    """Review v4 M3: ChatGPT and Claude call /register and /token from shared servers, so /token
+    is counted per client with only a high per-address ceiling, and /register per address and
+    site-wide with room for many customers connecting from one vendor."""
+    app = account_app(db_engine)
+    app.state.rate_limiter = rec = Recording()
+    async with running(app) as http:
+        app.state.rate_limiter = rec
+        c = await connect(http, db, await user(db))
+    oauth_keys = {k: v for k, v in rec.keys.items() if k.startswith("oauth-")}
+    ip = next(k for k in oauth_keys if k.startswith("oauth-token:ip:")).removeprefix(
+        "oauth-token:ip:"
+    )
+    assert oauth_keys == {
+        f"oauth-token:client:{c.client_id}": server.TOKEN_CLIENT_LIMIT,
+        f"oauth-token:ip:{ip}": server.TOKEN_IP_LIMIT,
+        f"oauth-register:ip:{ip}": server.REGISTER_IP_LIMIT,
+        "oauth-register:all": server.REGISTER_SITE_LIMIT,
+    }
+    assert server.TOKEN_IP_LIMIT >= 2000 and server.REGISTER_IP_LIMIT >= 200
+
+
+async def test_authorize_errors_never_redirect(db_engine: AsyncEngine) -> None:
+    """Review v4 L1: anyone can register a redirect URI, so an error redirect would make the
+    api an open redirect. Errors are a page here; only a good request moves on (to consent)."""
+    evil = "https://evil.example/landing"
+    async with running(account_app(db_engine)) as http:
+        cid = await register(http, evil)
+        _, ch = pkce()
+        wrong_target = await authorize(http, cid, ch, resource="https://x.example", redirect=evil)
+        no_pkce = await authorize(http, cid, None, redirect=evil)
+        long_state = await authorize(http, cid, ch, redirect=evil, state="s" * 1001)
+        good = await authorize(http, cid, ch, redirect=evil, state="s" * 1000)
+    for res in (wrong_target, no_pkce, long_state):
+        assert res.status_code == 400 and "location" not in res.headers, res.text
+        assert "evil.example" not in res.text
+    assert long_state.json()["error"] == "invalid_request"
+    assert good.status_code == 302 and good.headers["location"].startswith(f"{SITE}/oauth/")
+
+
+async def test_registration_refuses_a_very_long_redirect(db_engine: AsyncEngine) -> None:
+    """Review v4 L6: the signed request carries the redirect and `state`, and has a size cap."""
+    async with running(account_app(db_engine)) as http:
+        res = await http.post(
+            "/register",
+            json={"redirect_uris": ["https://a.example/" + "x" * 500], "client_name": "Long"},
+        )
+    assert res.status_code == 400
+
+
+async def test_a_grant_ends_after_its_absolute_lifetime(
+    db_engine: AsyncEngine, db: AsyncSession
+) -> None:
+    """Review v4 L3: rotation never extends a connection past 7 days for an owner (as the owner's
+    site session) or 90 days for a customer."""
+    async with running(account_app(db_engine)) as http:
+        owner = await connect(http, db, await user(db, "owner@example.test", UserRole.OWNER))
+        asha = await connect(http, db, await user(db))
+        await db.execute(update(OAuthGrant).values(created_at=func.now() - dt.timedelta(days=8)))
+        await db.commit()
+        assert await mcp_status(http, owner.access) == 401
+        assert await mcp_status(http, asha.access) == 200
+        form = {"grant_type": "refresh_token", "client_id": owner.client_id}
+        assert (await token(http, refresh_token=owner.refresh, **form)).status_code == 400
+        await db.execute(update(OAuthGrant).values(created_at=func.now() - dt.timedelta(days=91)))
+        await db.commit()
+        assert await mcp_status(http, asha.access) == 401
+
+
+async def test_connecting_the_same_app_again_replaces_the_old_connection(
+    db_engine: AsyncEngine, db: AsyncSession
+) -> None:
+    """UI review v4 M1: an assistant registers afresh on every connect, so the same app (name
+    and callback) connected twice was two identical rows in Connected apps."""
+    asha = await user(db)
+    async with running(account_app(db_engine)) as http:
+        first = await connect(http, db, asha)
+        second = await connect(http, db, asha)
+        other = await connect(http, db, asha, name="ChatGPT")
+        assert await mcp_status(http, first.access) == 401
+        assert await mcp_status(http, second.access) == 200
+        assert await mcp_status(http, other.access) == 200
 
 
 async def test_connected_apps_lists_only_mine_and_revoke_kills_tokens(

@@ -31,6 +31,10 @@ CONFIRM = "confirmAction"
 WRITES = ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
 )
+# Spec: every write tool is `readOnlyHint: false`. A preview only parks a pending row.
+PREVIEWS = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
+)
 CONFIRMS = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
 )
@@ -90,7 +94,7 @@ _TOOLS: dict[str, tuple[str, dict[str, Any], ToolAnnotations]] = {
             },
             ["ref", "reason"],
         ),
-        READ_ONLY,
+        PREVIEWS,
     ),
     "changeBookingDate": (
         "Move a booking to another date of the same trip. Without departureId: lists the dates "
@@ -101,7 +105,7 @@ _TOOLS: dict[str, tuple[str, dict[str, Any], ToolAnnotations]] = {
             {"ref": _REF, "departureId": {"type": "string", "description": "From the options"}},
             ["ref"],
         ),
-        READ_ONLY,
+        PREVIEWS,
     ),
     "submitReview": (
         "Review a completed trip, step 1 of 2: changes nothing, returns a summary and a "
@@ -114,7 +118,7 @@ _TOOLS: dict[str, tuple[str, dict[str, Any], ToolAnnotations]] = {
             },
             ["ref", "rating", "text"],
         ),
-        READ_ONLY,
+        PREVIEWS,
     ),
     CONFIRM: (
         "Make a change the customer approved: pass the confirmCode and the summary from the "
