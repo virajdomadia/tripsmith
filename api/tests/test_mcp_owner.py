@@ -332,7 +332,8 @@ async def test_demo_owner_previews_but_confirm_is_refused(
     app, _, _ = await owner_app(db, db_app, db_client, db_engine)
     enquiry = await make_enquiry(db, ref="TS-OWN004")
     await db.commit()
-    args = {"action": "addNote", "id": enquiry.id, "body": "Called back, no answer."}
+    # A bidi override and a zero-width space never reach the summary or the stored row.
+    args = {"action": "addNote", "id": enquiry.id, "body": "Called back,‮ no​ answer."}
     async with running(app) as http:
         c = await connect(http, db, await user(db, DEMO, UserRole.OWNER))
         async with signed_in(app, c.access) as client:
@@ -346,6 +347,10 @@ async def test_demo_owner_previews_but_confirm_is_refused(
     assert out["error"].startswith("Demo account (read-only) — this would have done: Add a")
     row = (await db.execute(select(McpPendingAction))).scalar_one()
     assert row.executed_at is None
+    assert (
+        "Called back, no answer." in shown["summary"]
+        and row.args["body"] == "Called back, no answer."
+    )
 
 
 async def test_money_previews_are_rate_limited_per_connection(

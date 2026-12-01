@@ -58,7 +58,8 @@ export function ConnectedApps({
                   {app.lastUsedAt ? `, last used ${when(app.lastUsedAt)}` : ', not used yet'}
                 </span>
               </div>
-              <form method="post" action={`/api/account/connected-apps/${app.id}`}>
+              <form method="post" action="/api/account/connected-apps/disconnect">
+                <input type="hidden" name="id" value={app.id} />
                 <input type="hidden" name="to" value={to} />
                 <button
                   type="submit"

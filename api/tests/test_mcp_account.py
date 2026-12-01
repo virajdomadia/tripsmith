@@ -15,11 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.models import McpRequest, OAuthGrant
 from app.models.enums import UserRole
+from app.services.mcp import prompts
 from app.services.mcp.adapter import MCP_TOOL_NAMES
 from app.services.mcp.owner import NAMES as OWNER_TOOLS
 from tests.test_mcp_server import BASE as PUBLIC_BASE
 from tests.test_mcp_server import booted, mcp_app
-from tests.test_oauth import BASE, account_app, connect, running, user
+from tests.test_oauth import BASE, Recording, account_app, connect, running, user
 from tests.test_oauth import Refusing as RefusingLimiter
 
 pytestmark = pytest.mark.db
@@ -87,3 +88,17 @@ async def test_a_degraded_limiter_refuses_account_calls(
         async with signed_in(app, access) as client:
             result = await client.call_tool("listDestinations", {})
     assert result.is_error and "can't take requests right now" in result.content[0].text  # type: ignore[union-attr]
+
+
+async def test_a_prompt_on_the_account_endpoint_counts_against_the_connection(
+    db_engine: AsyncEngine, db: AsyncSession
+) -> None:
+    """Review v4 L5: per connection, as its tool calls, never the assistant's shared address."""
+    app = account_app(db_engine)
+    async with running(app) as http:
+        access = await access_for(app, http, db, UserRole.CUSTOMER, "asha@example.test")
+        app.state.rate_limiter = rec = Recording()
+        async with signed_in(app, access) as client:
+            await client.get_prompt(prompts.PLAN_A_TRIP, {})
+    grant = (await db.execute(select(OAuthGrant))).scalar_one()
+    assert list(rec.keys) == [f"mcp-acct:{grant.id}"]

@@ -49,9 +49,7 @@ async def list_route(
 ) -> McpActionList:
     response.headers.update(NO_STORE)
     demo = is_read_only(request, owner)
-    return McpActionList.model_validate(
-        shape({"actions": await mcp_actions.recent(db)}, demo=demo)
-    )
+    return McpActionList.model_validate(shape({"actions": await mcp_actions.recent(db)}, demo=demo))
 
 
 @router.get(

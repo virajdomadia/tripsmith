@@ -21,6 +21,7 @@ from app.schemas.admin_calendar import NewDepartureInput
 from app.schemas.catalog import DestinationInput, PackageInput
 from app.schemas.counter import CounterQuoteRequest
 from app.schemas.coupons import CouponInput
+from app.schemas.enquiries import visible
 from app.schemas.leaders import LeaderInput
 from app.services import owner_actions
 from app.services.booking import counter
@@ -282,6 +283,16 @@ def write_tools() -> list[McpTool]:
     ]
 
 
+def _visible(value: Any) -> Any:
+    if isinstance(value, str):
+        return visible(value)
+    if isinstance(value, dict):
+        return {k: _visible(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_visible(v) for v in value]
+    return value
+
+
 async def call_write(db: Any, who: Any, name: str, args: dict[str, Any], ctx: Ctx) -> Any:
     """A manage* preview, a counter quote, an admin link, or confirmAction → its result."""
     if name == CONFIRM:
@@ -293,7 +304,8 @@ async def call_write(db: Any, who: Any, name: str, args: dict[str, Any], ctx: Ct
         return {"done": True, **done}
     action = args.get("action")
     key = f"{name}.{action}"
-    rest = {k: v for k, v in args.items() if k != "action"}
+    # Review v4 M1: no invisible format character reaches a summary, the pending row or a run.
+    rest = _visible({k: v for k, v in args.items() if k != "action"})
     if key in owner_actions.LINKS:
         site = ctx.state.settings.site_url.rstrip("/")
         path = owner_actions.LINKS[key]({k: str(v) for k, v in rest.items()})
