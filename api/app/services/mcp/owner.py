@@ -1,7 +1,8 @@
 """MCP 4.3: the owner's tools on /mcp/account (spec "Tools → Owner").
 
 A thin adapter, like `account.py`: reads call the admin site's own services and pass through
-one `shape()`; writes go through `services/pending_actions.py` to `services/owner_actions/`.
+one `shape()`; writes (`owner_writes.py`) go through `services/pending_actions.py` to
+`services/owner_actions/`.
 
 Data rules (spec): no ID number, date of birth, emergency contact, food, allergy or medical value
 ever leaves (`SENSITIVE` keys are dropped at any depth; the manifest is not exposed). Free text a
@@ -38,6 +39,7 @@ from app.services.booking import counter, desk, waitlist
 from app.services.catalog import admin_destinations, admin_leaders, admin_packages
 from app.services.format import short_name
 from app.services.mcp.adapter import READ_ONLY, McpTool
+from app.services.mcp.owner_writes import WRITE_NAMES, call_write, write_tools
 from app.services.money import money_desk
 from app.services.oauth import sign_request
 from app.services.pending_actions import Ctx, fresh_user
@@ -163,10 +165,10 @@ READ_NAMES = tuple(_READS)
 
 
 def tool_list() -> list[McpTool]:
-    return [McpTool(n, d, s, READ_ONLY) for n, (d, s) in _READS.items()]
+    return [*(McpTool(n, d, s, READ_ONLY) for n, (d, s) in _READS.items()), *write_tools()]
 
 
-NAMES = READ_NAMES
+NAMES = (*READ_NAMES, *WRITE_NAMES)
 
 
 def is_demo(user: User, settings: Any) -> bool:
@@ -356,6 +358,9 @@ async def call(
     """One owner tool call (`who`: the access token's user_id, grant_id, client_id) → its
     result; an `ApiError` becomes `{error, fieldErrors?}`."""
     try:
+        if name in WRITE_NAMES:  # results are built from allow-listed briefs and summaries
+            out = shape(await call_write(db, who, name, args, ctx), demo=False)
+            return out if isinstance(out, dict) else {"result": out}
         user = await fresh_user(db, who.user_id)
         demo = is_demo(user, ctx.state.settings)
         out = shape(await read(db, user, name, args, ctx, api_url), demo=demo)

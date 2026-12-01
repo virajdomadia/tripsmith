@@ -16,9 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ApiError
 from app.infra.cache import NO_STORE
-from app.infra.client_ip import RateLimited
 from app.infra.db import get_session
-from app.infra.ratelimit import RateLimiter
 from app.infra.razorpay import Razorpay
 from app.models import User
 from app.models.enums import BookingActor
@@ -54,20 +52,16 @@ from app.services.booking import (
     waitlist,
 )
 from app.services.booking.after_capture import Notify
-from app.services.booking.freshness import refresh_quietly
-from app.services.email.changes import send_change_emails
-from app.services.email.details import email_details_link
-from app.services.email.waitlist import send_due, walk_and_send
+from app.services.email.waitlist import walk_and_send
 from app.services.format import short_name
 from app.services.on_demand import swept_bookings
+from app.services.owner_actions import bookings as chains  # MCP 4.3: chains shared with MCP
 
 router = APIRouter(
     prefix="/admin",
     tags=["admin"],
     dependencies=[Depends(swept_bookings), Depends(same_origin_write), Depends(require_owner)],
 )
-DETAILS_LINK_LIMIT = 3  # P19: per booking per day
-DETAILS_LINK_WINDOW = 24 * 60 * 60
 
 Db = Annotated[AsyncSession, Depends(get_session)]
 Filters = Annotated[BookingFilters, Query()]
@@ -195,20 +189,11 @@ async def move_route(
     customer gets "Your trip has moved" with the new voucher. 409 `price_changed` / `sold_out`
     / `not_movable` / `nothing_to_move`."""
     response.headers.update(NO_STORE)
-    notify = Notify.of(request.app.state)
-    moved = await moves.move_booking(db, ref, payload, by=owner.id)
-    await refunds.send_refunds(db, ref, notify.razorpay)
-    await refresh_quietly(db, {moved.package_id}, after=f"move of {ref}")
-    await send_change_emails(db, notify, ref, moved.change_id, refund_paise=moved.refund_paise)
-    await send_due(db, notify)  # the old date's freed seats may have made offers
-    return await desk.get_booking(db, ref)
+    return await chains.move_and_notify(db, request.app.state, ref, payload, by=owner.id)
 
 
 def _razorpay(request: Request) -> Razorpay:
-    rzp: Razorpay | None = getattr(request.app.state, "razorpay", None)
-    if rzp is None:
-        raise ApiError("internal", "Razorpay isn't set up here", status=503)
-    return rzp
+    return chains.razorpay_of(request.app.state)
 
 
 @router.post(
@@ -237,9 +222,7 @@ async def link_cancel_route(
     """P18b: cancel the link at Razorpay, then release the seats. 409 `link_paid` when the
     customer paid it meanwhile (the booking is confirmed instead), `no_link` when none is open."""
     response.headers.update(NO_STORE)
-    await links.cancel_link(db, ref, _razorpay(request), Notify.of(request.app.state), by=owner.id)
-    await send_due(db, Notify.of(request.app.state))  # P6: the freed seats' offers
-    return await desk.get_booking(db, ref)
+    return await chains.cancel_link_and_offer(db, request.app.state, ref, by=owner.id)
 
 
 @router.post(
@@ -306,14 +289,7 @@ async def details_link_route(
     """P9: email the customer which details are still missing, with a link to fill them in.
     P19: 3 per booking per day — the owner login is public, and this mails a real customer."""
     response.headers.update(NO_STORE)
-    limiter: RateLimiter = request.app.state.rate_limiter
-    hit = await limiter.hit(
-        f"details-link:{ref}", limit=DETAILS_LINK_LIMIT, window_seconds=DETAILS_LINK_WINDOW
-    )
-    if not hit.allowed:
-        raise RateLimited(hit.retry_after, "This booking was sent its details link recently")
-    await email_details_link(db, ref, Notify.of(request.app.state), today=ist_today())
-    return await desk.get_booking(db, ref)
+    return await chains.details_link_limited(db, request.app.state, ref)
 
 
 @router.post(
@@ -323,9 +299,7 @@ async def release_route(
     ref: str, request: Request, response: Response, db: Db, owner: Owner
 ) -> AdminBooking:
     response.headers.update(NO_STORE)
-    out = await desk.release_hold(db, ref, by=owner.id)
-    await send_due(db, Notify.of(request.app.state))  # P6: the freed seats' offers
-    return out
+    return await chains.release_and_offer(db, request.app.state, ref, by=owner.id)
 
 
 @router.post(
@@ -457,8 +431,10 @@ async def waitlist_remove_route(
 ) -> DepartureWaitlist:
     """Take a place off the list; seats its offer held go down the list at once."""
     response.headers.update(NO_STORE)
-    departure_id = await waitlist.owner_remove(db, entry_id, by_name=short_name(owner.name))
-    await send_due(db, Notify.of(request.app.state))
+    name = short_name(owner.name)
+    departure_id = await chains.waitlist_remove_and_offer(
+        db, request.app.state, entry_id, by_name=name
+    )
     return await _waitlist(db, departure_id)
 
 
@@ -475,6 +451,7 @@ async def waitlist_offer_route(
     `seats_short` (its party needs more seats than are free)."""
     response.headers.update(NO_STORE)
     owner_id, name = owner.id, short_name(owner.name)  # before any rollback expires `owner`
-    departure_id = await waitlist.owner_offer(db, entry_id, by=owner_id, by_name=name)
-    await send_due(db, Notify.of(request.app.state))
+    departure_id = await chains.waitlist_offer_and_send(
+        db, request.app.state, entry_id, by=owner_id, by_name=name
+    )
     return await _waitlist(db, departure_id)

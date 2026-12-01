@@ -174,6 +174,7 @@ RAZORPAY_ROUTES = {
     ("POST", "/admin/bookings/{ref}/addons/{addon_id}/remove"),
     ("POST", "/admin/cancellations/{id}/resolve"),
     ("POST", "/admin/counter/bookings"),
+    ("POST", "/admin/mcp-actions/approval/{code}"),  # MCP 4.3: runs any money action above
 }
 
 

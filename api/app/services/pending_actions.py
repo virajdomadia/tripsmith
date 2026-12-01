@@ -10,6 +10,13 @@ record (`executed_at`, `result`).
 
 Generic on purpose: 4.3's owner actions plug in their own `Action`s.
 
+4.3: an action that moves money is previewed with `approval=True`: no code is shown to the
+assistant; the preview returns an approval link to Tripsmith's admin site, where the signed-in
+owner sees the summary and clicks Approve (`approve()`). `confirm()` only claims rows whose tool
+is in the mapping it is given, so a money code never runs from the assistant and is not used up
+by trying. A read-only (demo) login may preview; confirm and approve refuse with what it would
+have done.
+
 Arguments are stored as the plan normalised them: free text has been `pii.redact()`ed at
 preview, shown so in the summary, and is executed as shown. Planners never take ID numbers,
 dates of birth or medical details (no tool accepts them).
@@ -22,9 +29,9 @@ import logging
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NoReturn
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ApiError
@@ -35,6 +42,8 @@ from app.services.auth.deps import READ_ONLY_MESSAGE, READ_ONLY_REASON
 log = logging.getLogger(__name__)
 
 PENDING_TTL = 300
+APPROVAL_TTL = 900  # the owner may first have to sign in to the admin site
+MONEY_LIMIT = 10  # money previews per connection per hour
 CONFIRM_LIMIT = 20  # confirmed writes per user per hour
 HOUR = 3600
 PREVIEW_GONE = (
@@ -43,8 +52,22 @@ PREVIEW_GONE = (
     "as returned."
 )
 STATE_CHANGED = "This booking changed since the preview. Run the tool again for a new preview."
+APPROVAL_GONE = (
+    "This approval link has expired or was already used. Ask the assistant for a new preview."
+)
 TOO_MANY = "Too many changes from this account in the last hour. Try again later."
 LIMITER_DOWN = "Tripsmith can't take changes right now. Try again shortly."
+ON_SITE = (
+    "This change moves money, so it is approved on Tripsmith's admin site, never here. Give the "
+    "owner the approvalUrl from the preview."
+)
+DEMO_REFUSED = "Demo account (read-only) — this would have done: {summary} Nothing was changed."
+TOO_MANY_MONEY = "Too many money previews from this connection in the last hour. Try later."
+APPROVAL_NEXT = (
+    "Nothing has changed yet. This moves money, so the owner approves it on Tripsmith's admin "
+    "site: give them the approvalUrl to open while signed in as the owner. The link works once, "
+    "for 15 minutes. Afterwards check the result with a read tool."
+)
 PREVIEW_NEXT = (
     "Nothing has changed yet. Show the customer this summary word for word. Call confirmAction "
     "with this confirmCode and the same summary, unchanged, only after they say yes in this "
@@ -106,9 +129,18 @@ async def preview(
     *,
     grant_id: str | None,
     client_id: str,
+    approval: bool = False,
 ) -> dict[str, Any]:
     """Plan, store, and return `{summary, confirmCode, expiresInSeconds, next}` (or the plan's
-    site link). Raises the plan's `ApiError` unchanged."""
+    site link; with `approval`, an `approvalUrl` to the admin site instead of the code). Raises
+    the plan's `ApiError` unchanged."""
+    if approval:
+        limiter: RateLimiter = ctx.state.rate_limiter
+        hit = await limiter.hit(f"mcp-money:{grant_id}", limit=MONEY_LIMIT, window_seconds=HOUR)
+        if hit.degraded:
+            raise ApiError("internal", LIMITER_DOWN, status=503)
+        if not hit.allowed:
+            raise ApiError("rate_limited", TOO_MANY_MONEY)
     try:
         plan = await action.plan(db, await fresh_user(db, user_id), args, ctx)
     finally:
@@ -126,10 +158,19 @@ async def preview(
             summary=plan.summary,
             code_hash=_hash(code),
             fingerprint=fingerprint(plan.facts),
-            expires_at=ctx.now + dt.timedelta(seconds=PENDING_TTL),
+            expires_at=ctx.now + dt.timedelta(seconds=APPROVAL_TTL if approval else PENDING_TTL),
         )
     )
     await db.commit()
+    if approval:
+        site = ctx.state.settings.site_url.rstrip("/")
+        return {
+            "summary": plan.summary,
+            "approvalUrl": f"{site}/admin/approve/{code}",
+            "expiresInSeconds": APPROVAL_TTL,
+            **plan.extra,
+            "next": APPROVAL_NEXT,
+        }
     return {
         "summary": plan.summary,
         "confirmCode": code,
@@ -152,7 +193,7 @@ async def confirm(
     is recorded on it."""
     user = await fresh_user(db, user_id)
     if user.email.lower() in ctx.state.settings.read_only_emails():
-        raise ApiError("forbidden", READ_ONLY_MESSAGE, reason=READ_ONLY_REASON)
+        await _demo_refusal(db, user_id, code, ctx)
     limiter: RateLimiter = ctx.state.rate_limiter
     hit = await limiter.hit(f"mcp-confirm:{user_id}", limit=CONFIRM_LIMIT, window_seconds=HOUR)
     if hit.degraded:
@@ -167,6 +208,7 @@ async def confirm(
                 McpPendingAction.user_id == user_id,
                 McpPendingAction.client_id == client_id,
                 McpPendingAction.summary == summary,
+                McpPendingAction.tool.in_(list(actions)),
                 McpPendingAction.executed_at.is_(None),
                 McpPendingAction.expires_at > ctx.now,
             )
@@ -180,12 +222,94 @@ async def confirm(
         )
     ).first()
     await db.commit()  # the claim: a second confirm of this code finds nothing
-    if claimed is None or claimed.tool not in actions:
+    if claimed is None:
+        waiting = await _waiting(db, user_id, code, ctx)
+        if waiting is not None and waiting.tool not in actions:
+            raise ApiError("forbidden", ON_SITE, reason="approve_on_site")
         raise ApiError("conflict", PREVIEW_GONE, reason="preview_gone")
-    row_id, action, args = claimed.id, actions[claimed.tool], dict(claimed.args)
+    return await _execute(db, actions, claimed, user_id, ctx)
 
+
+async def _waiting(db: AsyncSession, user_id: str, code: str, ctx: Ctx) -> McpPendingAction | None:
+    """This user's unused, unexpired pending row for `code`, if any."""
+    row = (
+        await db.execute(
+            select(McpPendingAction).where(
+                McpPendingAction.code_hash == _hash(code),
+                McpPendingAction.user_id == user_id,
+                McpPendingAction.executed_at.is_(None),
+                McpPendingAction.expires_at > ctx.now,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is not None:
+        db.expunge(row)  # keep its values: the rollback below would expire them
+    await db.rollback()
+    return row
+
+
+async def _demo_refusal(db: AsyncSession, user_id: str, code: str, ctx: Ctx) -> NoReturn:
+    row = await _waiting(db, user_id, code, ctx)
+    if row is None:
+        raise ApiError("forbidden", READ_ONLY_MESSAGE, reason=READ_ONLY_REASON)
+    raise ApiError("forbidden", DEMO_REFUSED.format(summary=row.summary), reason=READ_ONLY_REASON)
+
+
+async def find(db: AsyncSession, user_id: str, code: str) -> McpPendingAction | None:
+    """For the approval page: this user's row for `code`, in any state."""
+    row = (
+        await db.execute(
+            select(McpPendingAction).where(
+                McpPendingAction.code_hash == _hash(code), McpPendingAction.user_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if row is not None:
+        db.expunge(row)  # keep its values: the rollback below would expire them
+    await db.rollback()
+    return row
+
+
+async def approve(
+    db: AsyncSession, actions: Mapping[str, Action], user_id: str, code: str, ctx: Ctx
+) -> dict[str, Any]:
+    """The signed-in owner clicked Approve on the admin site: run a money preview once. Only
+    the user who previewed it; only rows whose tool is in `actions`."""
+    user = await fresh_user(db, user_id)
+    if user.email.lower() in ctx.state.settings.read_only_emails():
+        await _demo_refusal(db, user_id, code, ctx)
+    claimed = (
+        await db.execute(
+            update(McpPendingAction)
+            .where(
+                McpPendingAction.code_hash == _hash(code),
+                McpPendingAction.user_id == user_id,
+                McpPendingAction.tool.in_(list(actions)),
+                McpPendingAction.executed_at.is_(None),
+                McpPendingAction.expires_at > ctx.now,
+            )
+            .values(executed_at=ctx.now)
+            .returning(
+                McpPendingAction.id,
+                McpPendingAction.tool,
+                McpPendingAction.args,
+                McpPendingAction.fingerprint,
+            )
+        )
+    ).first()
+    await db.commit()
+    if claimed is None:
+        raise ApiError("conflict", APPROVAL_GONE, reason="preview_gone")
+    return await _execute(db, actions, claimed, user_id, ctx)
+
+
+async def _execute(
+    db: AsyncSession, actions: Mapping[str, Action], claimed: Any, user_id: str, ctx: Ctx
+) -> dict[str, Any]:
+    """Plan again on a claimed row, refuse if the facts changed, run, record."""
+    row_id, action, args = claimed.id, actions[claimed.tool], dict(claimed.args)
     try:
-        plan = await actions[claimed.tool].plan(db, await fresh_user(db, user_id), args, ctx)
+        plan = await action.plan(db, await fresh_user(db, user_id), args, ctx)
         same = plan.link is None and fingerprint(plan.facts) == claimed.fingerprint
         await db.rollback()
         if not same:

@@ -10408,6 +10408,196 @@
         "title": "MarkPaidInput",
         "type": "object"
       },
+      "McpActionList": {
+        "properties": {
+          "actions": {
+            "description": "Newest first, at most 50",
+            "items": {
+              "$ref": "#/components/schemas/McpActionRow"
+            },
+            "title": "Actions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "actions"
+        ],
+        "title": "McpActionList",
+        "type": "object"
+      },
+      "McpActionRow": {
+        "properties": {
+          "app": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The assistant's self-reported name",
+            "title": "App"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by": {
+            "description": "Who previewed it, by name (shortened for the demo login)",
+            "title": "By",
+            "type": "string"
+          },
+          "doneAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doneat"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "state": {
+            "description": "awaiting confirm | awaiting approval on the site | done | refused | expired",
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool": {
+            "description": "`<tool>.<action>`, e.g. `manageBooking.refund`",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "by",
+          "role",
+          "app",
+          "tool",
+          "summary",
+          "state",
+          "doneAt",
+          "error"
+        ],
+        "title": "McpActionRow",
+        "type": "object"
+      },
+      "McpApproval": {
+        "description": "`GET /admin/mcp-actions/approval/{code}`: what Approve would do.",
+        "properties": {
+          "app": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "demo": {
+            "description": "The demo login: Approve is refused",
+            "title": "Demo",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was refused, once it ran and failed",
+            "title": "Error"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "expired",
+              "done",
+              "refused"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "tool",
+          "app",
+          "createdAt",
+          "expiresAt",
+          "state",
+          "demo",
+          "error"
+        ],
+        "title": "McpApproval",
+        "type": "object"
+      },
+      "McpApproved": {
+        "properties": {
+          "result": {
+            "additionalProperties": true,
+            "description": "The booking after the change, in brief",
+            "title": "Result",
+            "type": "object"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "McpApproved",
+        "type": "object"
+      },
       "MealCount": {
         "description": "Included meals over the whole trip, counted from the itinerary.",
         "properties": {
@@ -20356,6 +20546,120 @@
           }
         },
         "summary": "Active Route",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/mcp-actions": {
+      "get": {
+        "operationId": "listMcpActions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpActionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope (06 C0)"
+          }
+        },
+        "summary": "List Route",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/mcp-actions/approval/{code}": {
+      "get": {
+        "operationId": "getMcpApproval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpApproval"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope (06 C0)"
+          }
+        },
+        "summary": "Approval Route",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Runs the previewed money action once: 409 `preview_gone` when expired, used or not this\nowner's; 409 `state_changed` when the booking moved on since; 403 for the demo login.",
+        "operationId": "approveMcpAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpApproved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Error envelope (06 C0)"
+          }
+        },
+        "summary": "Approve Route",
         "tags": [
           "admin"
         ]
