@@ -1017,6 +1017,16 @@ sent; and the site form strips a leading `mcp:` from its User-Agent, so only `co
 earn the "Sent from an AI assistant" label.
 
 
+## v4 4.3: signed-in MCP for the owner (2026-12-01)
+
+The public MCP creates nothing except an enquiry the customer confirms in their assistant. Signed-in MCP changes data only after a preview the human approves; anything that moves money is approved on Tripsmith's own admin site, never inside the assistant; payments always happen on the site; ID, date-of-birth and medical details never pass through MCP; the public demo owner can preview but never approve.
+
+- **Two approval levels.** Non-money owner actions are approved in the assistant with `confirmAction` (the exact summary, same user and OAuth client, 5 minutes, once, fingerprint re-checked). Money actions (`services/mcp_actions.MONEY`) are never confirmable: their preview returns `<site>/admin/approve/<code>`; `POST /admin/mcp-actions/approval/{code}` runs it only for the owner session that previewed it, once, within 15 minutes, with the fingerprint unchanged, behind `owner_razorpay_limit`. A client's "always allow" can't move money.
+- **Prompt injection.** Customer free text in owner results is wrapped `{"customerWrote": ...}`; even if a model follows it, a money preview gives it only a link (test: `test_injected_enquiry_text_cannot_move_money`).
+- **Plans write nothing.** Every write action's plan is run against a seeded world and the whole database (bar `mcp_*`) is hashed before and after, with no email and no Razorpay call (`test_every_plan_writes_nothing_and_sends_nothing`).
+- **Data.** Owner results drop ID/DOB/emergency/food/allergy/medical keys at any depth; the demo owner gets names shortened (in history lines too) and every phone and email masked. Counter bookings take the contact from the enquiry, so no phone or email passes through the assistant or the pending row. Owner-written text (notes, replies, leader profiles) is stored in the pending row as written, as it is in the site's own tables. `exportCsv` is a signed 10-minute link (own key derived from `SESSION_SECRET`); the demo owner gets the admin page instead.
+- **Limits.** Money previews 10 an hour per connection (fail closed); confirms 20 an hour per account; calls 600 an hour per connection.
+
 ## v4 4.2: signed-in MCP for customers (2026-11-30)
 
 Signed-in MCP changes a customer's booking only after a preview the customer approves; payments

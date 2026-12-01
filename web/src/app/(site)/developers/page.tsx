@@ -106,6 +106,13 @@ export default function DevelopersPage() {
           and medical details never go through it: those stay on this site. Disconnect it any time
           from <Link href="/account#connected-apps">My trips</Link>.
         </p>
+        <p className="mt-3 text-ink2">
+          The agency owner can connect the same URL with the owner sign-in and run the whole admin
+          from the assistant: read bookings, enquiries, the calendar and reports, and preview any
+          admin action. Anything that moves money (a refund, marking a booking paid, a move, a
+          counter booking) is never approved inside the assistant: it returns a link, and the owner
+          approves it on this site. The public demo owner login can preview but never approve.
+        </p>
       </section>
 
       <section className="mt-10 max-w-[70ch]" aria-labelledby="limits">
