@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.errors import ApiError
 from app.infra.cache import NO_STORE
 from app.infra.db import get_session
+from app.routers.site.guards import same_origin_write
 from app.schemas.admin_bookings import BookingFilters
 from app.schemas.admin_enquiries import EnquiryFilters
 from app.schemas.reports import ReportSection
@@ -22,7 +23,7 @@ from app.services.booking import desk
 from app.services.mcp.owner import export_key
 from app.services.oauth import read_request
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(same_origin_write)])
 GONE = "This download link has expired. Ask your assistant for a new one."
 
 
