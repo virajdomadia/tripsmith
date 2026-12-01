@@ -17,6 +17,7 @@ from app.models import McpRequest, OAuthGrant
 from app.models.enums import UserRole
 from app.services.mcp import prompts
 from app.services.mcp.adapter import MCP_TOOL_NAMES
+from app.services.mcp.owner import NAMES as OWNER_TOOLS
 from tests.test_mcp_server import BASE as PUBLIC_BASE
 from tests.test_mcp_server import booted, mcp_app
 from tests.test_oauth import BASE, Recording, account_app, connect, running, user
@@ -43,7 +44,7 @@ async def access_for(
     return (await connect(http, db, await user(db, email, role))).access
 
 
-async def test_owner_gets_the_public_tools_only_and_a_customer_at_least_those(
+async def test_owner_gets_the_public_and_owner_tools_and_a_customer_at_least_the_public(
     db_engine: AsyncEngine, db: AsyncSession
 ) -> None:
     app = account_app(db_engine)
@@ -54,7 +55,7 @@ async def test_owner_gets_the_public_tools_only_and_a_customer_at_least_those(
             owner_tools = [t.name for t in (await client.list_tools()).tools]
         async with signed_in(app, customer) as client:
             customer_tools = [t.name for t in (await client.list_tools()).tools]
-    assert owner_tools == list(MCP_TOOL_NAMES)
+    assert owner_tools == [*MCP_TOOL_NAMES, *OWNER_TOOLS]  # 4.3
     assert set(MCP_TOOL_NAMES) <= set(customer_tools)
 
 
