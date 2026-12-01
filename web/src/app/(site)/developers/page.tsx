@@ -30,7 +30,9 @@ export default function DevelopersPage() {
         <h2 id="url" className="text-xl">
           The server
         </h2>
-        <p className="mt-2 text-ink2">Remote MCP over Streamable HTTP. No sign-in, no API key.</p>
+        <p className="mt-2 text-ink2">
+          Remote MCP over Streamable HTTP. The public server needs no sign-in and no API key.
+        </p>
         <p className="mt-2 text-ink2">
           Tripsmith is a portfolio demo, not a real travel agency: an enquiry you send reaches a
           demo inbox, and no trip is arranged.
@@ -81,10 +83,10 @@ export default function DevelopersPage() {
           </div>
         </dl>
         <p className="mt-4 text-ink2">
-          It reads the catalogue and hands you over. It creates nothing except an enquiry you
-          confirm in your assistant: you see the summary first, and it is sent only after you say
-          yes. Nothing is booked, paid or held through it; booking happens on this site, with the
-          same prices and seats.
+          The public server reads the catalogue and hands you over. It creates nothing except an
+          enquiry you confirm in your assistant: you see the summary first, and it is sent only
+          after you say yes. Nothing is booked, paid or held through it; booking happens on this
+          site, with the same prices and seats.
         </p>
       </section>
 
@@ -92,15 +94,17 @@ export default function DevelopersPage() {
         <h2 id="account" className="text-xl">
           Your own bookings (sign in)
         </h2>
+        <pre className="mt-3 overflow-x-auto rounded-lg bg-ink p-4 font-mono text-[15px] text-white">
+          {`${MCP_URL}/account`}
+        </pre>
         <p className="mt-3 text-ink2">
-          Add a second connector,{' '}
-          <code className={`${code} break-all`}>{`${MCP_URL}/account`}</code>, and your assistant
-          asks you to sign in on this site (the same email code as My trips) and to allow it. It can
-          then list your bookings, show one with what is paid and due, save trips, and ask to
-          cancel, change a date or review a trip. Every change is shown to you as a summary first
-          and happens only after you say yes. Payments, traveller ID, date of birth and medical
-          details never go through it: those stay on this site. Disconnect it any time from{' '}
-          <Link href="/account#connected-apps">My trips</Link>.
+          Add it as a second custom connector (ChatGPT and Claude handle the sign-in for you), and
+          your assistant asks you to sign in on this site (the same email code as My trips) and to
+          allow it. It can then list your bookings, show one with what is paid and due, save trips,
+          and ask to cancel, change a date or review a trip. Every change is shown to you as a
+          summary first and happens only after you say yes. Payments, traveller ID, date of birth
+          and medical details never go through it: those stay on this site. Disconnect it any time
+          from <Link href="/account#connected-apps">My trips</Link>.
         </p>
       </section>
 
@@ -113,6 +117,10 @@ export default function DevelopersPage() {
             {MCP_LIMIT} requests an hour per IP address (shared by everyone on the same network),
             and a cap for all clients together. Past that, or if our limiter is down, the server
             says to try again later.
+          </li>
+          <li>
+            Signed in: 600 requests an hour per connection and 20 confirmed changes an hour per
+            account.
           </li>
           <li>
             No payments go through MCP. Your name, phone and email go through it only to send an

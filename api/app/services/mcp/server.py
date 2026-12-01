@@ -33,9 +33,10 @@ import json
 import logging
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
 from mcp.server import MCPServer
@@ -65,7 +66,7 @@ from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import Settings
 from app.infra.client_ip import client_ip
@@ -116,6 +117,7 @@ def allowed_origins(environ: Mapping[str, str]) -> list[str]:
 
 
 UNAVAILABLE = "Tripsmith's catalogue is unavailable right now. Try again shortly."
+FAILED = "Something went wrong at Tripsmith. Try again shortly, or use Tripsmith's site."
 LIMITER_DOWN = (
     "Tripsmith can't take requests right now. Try again shortly. You can still send an enquiry "
     "at {site_url}/contact#enquire"
@@ -126,8 +128,12 @@ MCP_SITE_LIMIT = 3000  # review 2026-11-27 (L4): all addresses together, per hou
 HOUR = 3600
 # 4.2: per connection (OAuth grant). Assistants call from shared servers, so never per address.
 ACCOUNT_LIMIT = 600
-# Per address on the unauthenticated OAuth endpoints that write (a client row, tokens).
-REGISTER_LIMIT, TOKEN_LIMIT = 20, 120
+# The unauthenticated OAuth endpoints that write (a client row, tokens), per hour. Review v4 M3:
+# assistants call them for all their users from a few shared addresses, so /token counts per
+# client with only a high per-address ceiling, and /register leaves room for a busy hour.
+TOKEN_CLIENT_LIMIT, TOKEN_IP_LIMIT = 1200, 5000
+REGISTER_IP_LIMIT, REGISTER_SITE_LIMIT = 300, 1000
+MAX_FORM = 16_384  # a token request is a few hundred bytes
 SIGNED_OUT = "Your Tripsmith connection has ended. Reconnect Tripsmith in your assistant."
 NO_TOOL = "There is no tool called {name!r} for this account."
 
@@ -251,32 +257,47 @@ class TripsmithServer(MCPServer):
             ip=ip,
             client_name=_client_name(context, request),
         )
-        async with sessions() as db:  # committed only by a write tool's own service
-            ctx = ToolContext(db=db, today=ist_today(now), now=now)
-            caller = await _caller(db, request) if self._account else None
-            if self._account and caller is None:
-                payload: dict[str, Any] = {"error": SIGNED_OUT}
-            elif name not in {t.name for t in tools_for(caller)}:
-                payload = {"error": NO_TOOL.format(name=name)}
-            elif caller is not None and name in account.NAMES:
-                who = account.Who(
-                    caller.token.user_id, caller.token.grant_id, caller.token.client_id
-                )
-                act = pending_actions.Ctx(state=self._app.state, today=ctx.today, now=now)
-                api_url = self._app.state.api_public_url
-                payload = await account.call(db, who, name, arguments, act, api_url)
-            elif caller is not None and name in owner.NAMES:
-                act = pending_actions.Ctx(state=self._app.state, today=ctx.today, now=now)
-                api_url = self._app.state.api_public_url
-                payload = await owner.call(db, caller.token, name, arguments, act, api_url)
-            else:
-                payload = await adapter.call(ctx, settings.site_url, name, arguments, deps)
+        try:
+            payload = await self._payload(sessions, request, name, arguments, now, deps)
+        except Exception:  # noqa: BLE001 — review v4 M2: a raw error carries SQL and its values
+            log.exception("MCP %s failed", name)
+            payload = {"error": FAILED}
 
         error = str(payload["error"]) if "error" in payload else None
         await self._record(
             sessions, context, ip, "tools/call", name, arguments, started, error, token
         )
         return _result(payload)
+
+    async def _payload(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        request: Request | None,
+        name: str,
+        arguments: dict[str, Any],
+        now: dt.datetime,
+        deps: adapter.WriteDeps,
+    ) -> dict[str, Any]:
+        async with sessions() as db:  # committed only by a write tool's own service
+            ctx = ToolContext(db=db, today=ist_today(now), now=now)
+            caller = await _caller(db, request) if self._account else None
+            if self._account and caller is None:
+                return {"error": SIGNED_OUT}
+            if name not in {t.name for t in tools_for(caller)}:
+                return {"error": NO_TOOL.format(name=name)}
+            if caller is not None and caller.user.role == UserRole.OWNER and name in owner.NAMES:
+                act = pending_actions.Ctx(state=self._app.state, today=ctx.today, now=now)
+                api_url = self._app.state.api_public_url
+                return await owner.call(db, caller.token, name, arguments, act, api_url)
+            if caller is not None and name in account.NAMES:
+                who = account.Who(
+                    caller.token.user_id, caller.token.grant_id, caller.token.client_id
+                )
+                act = pending_actions.Ctx(state=self._app.state, today=ctx.today, now=now)
+                api_url = self._app.state.api_public_url
+                return await account.call(db, who, name, arguments, act, api_url)
+            site_url = self._app.state.settings.site_url
+            return await adapter.call(ctx, site_url, name, arguments, deps)
 
     async def list_prompts(self) -> list[Prompt]:
         return [
@@ -302,11 +323,15 @@ class TripsmithServer(MCPServer):
             raise prompts.unknown(name)
         request = _http_request(context)
         ip = client_ip(request) if request is not None else "unknown"
-        refusal = await _refusal(
-            self._app.state.rate_limiter, ip, self._app.state.settings.site_url
+        limiter, site_url = self._app.state.rate_limiter, self._app.state.settings.site_url
+        token = _token(request) if self._account else None
+        refusal = (  # review v4 L5: per connection on /mcp/account, as its tool calls
+            await _account_refusal(limiter, token.grant_id, site_url)
+            if token is not None
+            else await _refusal(limiter, ip, site_url)
         )
         if refusal is not None:
-            log.warning("MCP prompt %s refused for an address: %s", name, refusal)
+            log.warning("MCP prompt %s refused: %s", name, refusal)
             raise MCPError(REFUSED, refusal)
 
         args = arguments or {}
@@ -317,7 +342,7 @@ class TripsmithServer(MCPServer):
             pass  # the prompt needs no database; there is just nowhere to log it
         else:
             await self._record(
-                sessions, context, ip, "prompts/get", name, args, started, None, _token(request)
+                sessions, context, ip, "prompts/get", name, args, started, None, token
             )
         return GetPromptResult(
             description=prompts.DESCRIPTION,
@@ -476,24 +501,98 @@ def _result(payload: dict[str, Any]) -> CallToolResult:
     )
 
 
-class _IpLimited:
-    """`inner` behind a per-address limit on POST (fail closed, like every MCP limit). A class,
-    not a function: Starlette would treat a function endpoint as a request handler."""
+Keys = Callable[[str, dict[str, str]], list[tuple[str, int]]]
 
-    def __init__(self, app: FastAPI, inner: ASGIApp, key: str, limit: int) -> None:
-        self.app, self.inner, self.key, self.limit = app, inner, key, limit
+
+class _Limited:
+    """`inner` behind limits on POST, fail closed like every MCP limit. `keys` turns the caller's
+    address and form into (key, limit) pairs. A class, not a function: Starlette would treat a
+    function endpoint as a request handler."""
+
+    def __init__(self, app: FastAPI, inner: ASGIApp, keys: Keys, *, form: bool = False) -> None:
+        self.app, self.inner, self.keys, self.form = app, inner, keys, form
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope["method"] == "POST":
-            ip = client_ip(Request(scope))
+            fields: dict[str, str] = {}
+            if self.form:
+                raw, receive = await _buffered(receive)
+                fields = {k: v[0] for k, v in parse_qs(raw.decode("utf-8", "replace")).items()}
             limiter: RateLimiter = self.app.state.rate_limiter
-            hit = await limiter.hit(f"{self.key}:{ip}", limit=self.limit, window_seconds=HOUR)
-            if hit.degraded or not hit.allowed:
-                body = {"error": "temporarily_unavailable", "error_description": "Try again later"}
-                headers = {"Retry-After": str(max(1, hit.retry_after)), "Cache-Control": "no-store"}
-                await JSONResponse(body, status_code=429, headers=headers)(scope, receive, send)
-                return
+            for key, limit in self.keys(client_ip(Request(scope)), fields):
+                hit = await limiter.hit(key, limit=limit, window_seconds=HOUR)
+                if hit.degraded or not hit.allowed:
+                    body = {"error": "temporarily_unavailable", "error_description": "Try later"}
+                    retry = str(max(1, hit.retry_after))
+                    headers = {"Retry-After": retry, "Cache-Control": "no-store"}
+                    await JSONResponse(body, status_code=429, headers=headers)(scope, receive, send)
+                    return
         await self.inner(scope, receive, send)
+
+
+class _NoErrorRedirects:
+    """Review v4 L1: anyone can register a redirect URI, so /authorize's error redirects (RFC 6749
+    4.1.2.1) made this host an open redirect. The consent page is the only place it redirects
+    to; an error is answered here, as the SDK answers an unknown client."""
+
+    def __init__(self, app: FastAPI, inner: ASGIApp) -> None:
+        self.app, self.inner = app, inner
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        consent = self.app.state.settings.site_url.rstrip("/") + "/oauth/authorize?"
+        replaced = False
+
+        async def guarded(message: Message) -> None:
+            nonlocal replaced
+            if message["type"] == "http.response.start" and 300 <= message["status"] < 400:
+                location = dict(message.get("headers", [])).get(b"location", b"").decode()
+                if not location.startswith(consent):
+                    replaced = True
+                    query = parse_qs(urlsplit(location).query)
+                    body = {
+                        "error": query.get("error", ["invalid_request"])[0],
+                        "error_description": query.get("error_description", [""])[0],
+                    }
+                    headers = {"Cache-Control": "no-store"}
+                    await JSONResponse(body, status_code=400, headers=headers)(scope, receive, send)
+            if not replaced:
+                await send(message)
+
+        await self.inner(scope, receive, guarded)
+
+
+async def _buffered(receive: Receive) -> tuple[bytes, Receive]:
+    """The request body (up to `MAX_FORM`), and a `receive` that hands it on again."""
+    body, more = b"", True
+    while more and len(body) <= MAX_FORM:
+        message = await receive()
+        body += message.get("body", b"")
+        more = message.get("more_body", False)
+    sent = False
+
+    async def replay() -> Message:
+        nonlocal sent
+        if sent:
+            return await receive()
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return body, replay
+
+
+def _token_keys(ip: str, form: dict[str, str]) -> list[tuple[str, int]]:
+    client = form.get("client_id", "")[:100]
+    return [
+        (f"oauth-token:client:{client}", TOKEN_CLIENT_LIMIT),
+        (f"oauth-token:ip:{ip}", TOKEN_IP_LIMIT),
+    ]
+
+
+def _register_keys(ip: str, form: dict[str, str]) -> list[tuple[str, int]]:
+    return [
+        (f"oauth-register:ip:{ip}", REGISTER_IP_LIMIT),
+        ("oauth-register:all", REGISTER_SITE_LIMIT),
+    ]
 
 
 def mount(
@@ -541,10 +640,12 @@ def mount(
         inner: ASGIApp = route.app
         if route.path == ACCOUNT_PATH:
             inner = AuthenticationMiddleware(AuthContextMiddleware(inner), backend=backend)
+        elif route.path == "/authorize":
+            inner = _NoErrorRedirects(app, inner)
         elif route.path == "/register":
-            inner = _IpLimited(app, inner, "oauth-register", REGISTER_LIMIT)
+            inner = _Limited(app, inner, _register_keys)
         elif route.path == "/token":
-            inner = _IpLimited(app, inner, "oauth-token", TOKEN_LIMIT)
+            inner = _Limited(app, inner, _token_keys, form=True)
         methods = sorted(route.methods) if route.methods else None
         app.router.routes.append(
             Route(route.path, endpoint=inner, methods=methods, include_in_schema=False)

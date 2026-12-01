@@ -50,7 +50,7 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
   if (!app)
     return (
       <Container className="grid max-w-[520px] gap-4 pt-10 pb-16 sm:pt-16">
-        <h1 className="text-[clamp(28px,4vw,36px)]">This link has expired</h1>
+        <h1 className="text-[clamp(28px,4vw,36px)]">This link isn&apos;t valid or has expired</h1>
         <p className="text-ink2">
           Connection links last 10 minutes. Go back to your assistant and connect Tripsmith again.
         </p>
@@ -80,7 +80,7 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
           role="alert"
           className="rounded-btn bg-warn-soft px-3.5 py-2.5 text-sm font-semibold text-warn"
         >
-          That didn&apos;t go through. Sign in again or start over from your assistant.
+          That didn&apos;t go through. The link may have expired: start over from your assistant.
         </p>
       )}
 
@@ -105,9 +105,18 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
         </section>
       ) : (
         <section className="grid gap-4 rounded-card border border-line bg-bg p-5 shadow-lift sm:p-6">
-          <p className="text-[15px] text-mute">
-            Signed in as <b className="font-semibold break-all text-ink2">{session.user.email}</b>
-          </p>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <p className="text-[15px] text-mute">
+              Signed in as <b className="font-semibold break-all text-ink2">{session.user.email}</b>
+            </p>
+            <form method="post" action="/api/auth/logout">
+              <input type="hidden" name="to" value="account" />
+              <input type="hidden" name="next" value={here} />
+              <button type="submit" className="text-[14px] font-semibold underline">
+                Not you? Use another account
+              </button>
+            </form>
+          </div>
           <div>
             <h2 className="text-[18px]">It will be able to</h2>
             <ul className="mt-2 grid list-disc gap-1.5 pl-5 text-[15px] text-ink2">
@@ -137,8 +146,17 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
             </button>
           </form>
           <p className="text-[13px] text-mute">
-            You can disconnect it any time from <Link href="/account#connected-apps">My trips</Link>
-            .
+            {session.user.role === 'owner' ? (
+              <>
+                You can disconnect it any time from{' '}
+                <Link href="/admin/connected-apps">Connected apps</Link> in the admin.
+              </>
+            ) : (
+              <>
+                You can disconnect it any time from{' '}
+                <Link href="/account#connected-apps">My trips</Link>.
+              </>
+            )}
           </p>
         </section>
       )}

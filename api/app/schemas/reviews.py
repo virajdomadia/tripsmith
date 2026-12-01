@@ -7,7 +7,7 @@ from enum import StrEnum
 from pydantic import Field, field_validator
 
 from app.schemas import ApiModel
-from app.schemas.enquiries import CONTROL_RE
+from app.schemas.enquiries import CONTROL_RE, visible
 from app.schemas.public_leaders import ReviewLeader
 
 TEXT_MIN = 20
@@ -42,7 +42,7 @@ class ReviewInput(ApiModel):
     @field_validator("text", mode="before")
     @classmethod
     def _strip(cls, v: object) -> object:
-        return v.strip() if isinstance(v, str) else v
+        return visible(v).strip() if isinstance(v, str) else v
 
     @field_validator("text")
     @classmethod

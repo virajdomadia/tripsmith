@@ -10,7 +10,7 @@ import { Postcard, type PostcardPhoto } from '@/components/admin/login/Postcard'
 import { BrandMark } from '@/components/site/BrandMark';
 import { control, Field } from '@/components/site/enquiry/Field';
 import { demoCredentials } from '@/lib/auth/demo';
-import { type LoginError, safeNext } from '@/lib/auth/gate';
+import { CONSENT_PATH, type LoginError, safeNext } from '@/lib/auth/gate';
 import { BUSINESS } from '@/lib/business';
 
 type Search = Record<string, string | string[] | undefined>;
@@ -68,6 +68,12 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <form method="post" action="/api/auth/login" className="grid gap-3.5" noValidate>
           <p className="label-caps text-[11px] text-mute">Owner desk</p>
           <h1 className="-mt-1.5 text-[30px] font-extrabold tracking-[-0.03em]">Sign in</h1>
+          {next.startsWith(`${CONSENT_PATH}?`) && (
+            <p className="rounded-[10px] bg-bg2 px-3 py-2.5 text-[13px] text-ink2">
+              Sign in to connect an assistant to Tripsmith. You come back to the connection page to
+              allow or cancel it. <Link href={next}>Back to it</Link>
+            </p>
+          )}
 
           {demo && (
             <p className="flex gap-2 rounded-[10px] bg-primary-soft px-3 py-2.5 text-[13px] font-semibold text-primary">
