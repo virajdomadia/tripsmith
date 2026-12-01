@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infra.cache import NO_STORE
 from app.infra.db import get_session
-from app.models.enums import PackageStatus
 from app.routers.site.guards import same_origin_write
 from app.schemas.admin_calendar import NewDeparture, NewDepartureInput
 from app.schemas.catalog import (
@@ -20,12 +19,9 @@ from app.schemas.catalog import (
     PackageInput,
     PackageStatusInput,
 )
-from app.services import alerts
 from app.services.auth.deps import require_owner
-from app.services.booking import waitlist
-from app.services.booking.after_capture import Notify
 from app.services.catalog import admin_packages as svc
-from app.services.email.waitlist import walk_and_send
+from app.services.owner_actions import catalogue as chains  # MCP 4.3: chains shared with MCP
 
 router = APIRouter(
     prefix="/admin/packages",
@@ -58,13 +54,7 @@ async def set_status_route(
     id: str, payload: PackageStatusInput, request: Request, response: Response, db: Db
 ) -> AdminPackage:
     response.headers.update(NO_STORE)
-    was_live = await svc.is_live(db, id)
-    out = await svc.set_status(db, id, payload.status)
-    if payload.status is PackageStatus.LIVE and not was_live:
-        # v3 C3 (R30): a package going live with dates is new dates for its destination.
-        new = await alerts.upcoming_ids(db, id)
-        await alerts.send_for_new_dates(db, id, new, Notify.of(request.app.state))
-    return out
+    return await chains.package_status_and_alert(db, request.app.state, id, payload.status)
 
 
 @router.post(
@@ -91,9 +81,7 @@ async def add_departure_route(
     package already leaves that day, has 60 dates, or the leader is on another trip then.
     v3 C3: open "notify me" alerts for the package or its destination are emailed once."""
     response.headers.update(NO_STORE)
-    out = await svc.add_departure(db, id, payload)
-    await alerts.send_for_new_dates(db, id, [out.id], Notify.of(request.app.state))
-    return out
+    return await chains.departure_and_alert(db, request.app.state, id, payload)
 
 
 @router.get("/{id}", operation_id="getAdminPackage", response_model_by_alias=True)
@@ -107,16 +95,7 @@ async def update_route(
     id: str, payload: PackageInput, request: Request, response: Response, db: Db
 ) -> AdminPackage:
     response.headers.update(NO_STORE)
-    before = await alerts.upcoming_ids(db, id)
-    out = await svc.update_package(db, id, payload)
-    # P6: more seats on a date with a waitlist are offered down it at once.
-    await walk_and_send(
-        db, await waitlist.departures_with_list(db, id), Notify.of(request.app.state)
-    )
-    # v3 C3 (R30): new upcoming rows in the editor email the open alerts once.
-    new = await alerts.upcoming_ids(db, id) - before
-    await alerts.send_for_new_dates(db, id, new, Notify.of(request.app.state))
-    return out
+    return await chains.package_update_and_alert(db, request.app.state, id, payload)
 
 
 @router.delete(

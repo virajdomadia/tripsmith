@@ -11,13 +11,15 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.infra.ratelimit import RateLimitResult
 from app.models import Booking, BookingTraveller, McpPendingAction, McpRequest, TravellerDetail
-from app.models.enums import FoodChoice, IdType, UserRole
+from app.models.enums import BookingStatus, EnquiryStatus, FoodChoice, IdType, UserRole
+from app.services import pending_actions
 from app.services.mcp import owner
 from app.services.mcp.adapter import MCP_TOOL_NAMES
 from tests.razorpay_fake import FakeRazorpay
 from tests.test_admin_enquiries import make_enquiry
-from tests.test_booking_payments import rzp
+from tests.test_booking_payments import booking_body, rzp
 from tests.test_mcp_account import signed_in
 from tests.test_mcp_account_tools import SECRETS, app_for, call, world
 from tests.test_oauth import BASE, connect, running, user
@@ -217,3 +219,166 @@ def test_shape_drops_quotes_and_masks() -> None:
         "details": {},
     }
     assert owner.shape(value, demo=False)["leadName"] == "Priya Sharma"
+
+
+# --- writes (MCP 4.3 part 2) --------------------------------------------------------------------
+
+
+class KeyedLimiter:
+    """Counts each key against the limit the caller passes (a real limiter's behaviour)."""
+
+    def __init__(self) -> None:
+        self.hits: dict[str, int] = {}
+
+    async def hit(self, key: str, *, limit: int, window_seconds: int) -> RateLimitResult:
+        self.hits[key] = self.hits.get(key, 0) + 1
+        ok = self.hits[key] <= limit
+        return RateLimitResult(allowed=ok, retry_after=0 if ok else 600)
+
+
+async def pending_ref(db_client: AsyncClient, db: AsyncSession) -> str:
+    departure = (await db.execute(select(Booking.departure_id))).scalars().first()
+    res = await db_client.post(
+        "/bookings",
+        json=booking_body(str(departure), 1, email="ravi@example.test", phone="9000000072"),
+    )
+    assert res.status_code == 201, res.text
+    return res.json()["bookingRef"]
+
+
+async def test_write_tools_are_listed_as_previews(db_engine: AsyncEngine, db: AsyncSession) -> None:
+    app = app_for(db_engine, None)  # type: ignore[arg-type]
+    async with running(app) as http:
+        c = await connect(http, db, await user(db, OWNER, UserRole.OWNER))
+        async with signed_in(app, c.access) as client:
+            listed = {t.name: t for t in (await client.list_tools()).tools}
+    for name in ("manageBooking", "manageCoupon", "managePackage", "counterBooking"):
+        hints = listed[name].annotations
+        assert hints.read_only_hint is False and hints.destructive_hint is False  # type: ignore[union-attr]
+        assert "action" in listed[name].input_schema["required"]
+    assert listed["confirmAction"].annotations.read_only_hint is False  # type: ignore[union-attr]
+
+
+async def test_confirm_action_refuses_money_and_leaves_it_approvable(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    db_engine: AsyncEngine,
+    rzp: FakeRazorpay,
+) -> None:
+    app, _, _ = await owner_app(db, db_app, db_client, db_engine)
+    ref = await pending_ref(db_client, db)
+    async with running(app) as http:
+        c = await connect(http, db, await user(db, OWNER, UserRole.OWNER))
+        async with signed_in(app, c.access) as client:
+            out = await call(client, "manageBooking", {"action": "markPaid", "ref": ref})
+            assert "confirmCode" not in out and out["approvalUrl"].startswith(
+                "https://tripsmith.test/admin/approve/"
+            )
+            code = out["approvalUrl"].rsplit("/", 1)[1]
+            tried = await call(
+                client, "confirmAction", {"confirmCode": code, "summary": out["summary"]}
+            )
+    assert tried == {"error": pending_actions.ON_SITE}
+    row = (await db.execute(select(McpPendingAction))).scalar_one()
+    assert row.executed_at is None and row.tool == "manageBooking.markPaid"
+    status = (await db.execute(select(Booking.status).where(Booking.ref == ref))).scalar_one()
+    assert status == BookingStatus.PENDING
+
+
+async def test_owner_previews_then_confirms_a_status_change(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    db_engine: AsyncEngine,
+    rzp: FakeRazorpay,
+) -> None:
+    app, _, _ = await owner_app(db, db_app, db_client, db_engine)
+    enquiry = await make_enquiry(db, ref="TS-OWN003")
+    await db.commit()
+    args = {"action": "setStatus", "id": enquiry.id, "status": "contacted"}
+    async with running(app) as http:
+        c = await connect(http, db, await user(db, OWNER, UserRole.OWNER))
+        async with signed_in(app, c.access) as client:
+            shown = await call(client, "manageEnquiry", args)
+            assert (
+                shown["summary"] == "Mark enquiry TS-OWN003 (Priya S.) as contacted; it is new now."
+            )
+            done = await call(
+                client,
+                "confirmAction",
+                {"confirmCode": shown["confirmCode"], "summary": shown["summary"]},
+            )
+            again = await call(
+                client,
+                "confirmAction",
+                {"confirmCode": shown["confirmCode"], "summary": shown["summary"]},
+            )
+    row = (await db.execute(select(McpPendingAction))).scalar_one()
+    assert (row.summary, row.tool) == (shown["summary"], "manageEnquiry.setStatus")
+    assert done.get("done") is True and done["status"] == "contacted", (done, row.client_id)
+    assert again == {"error": pending_actions.PREVIEW_GONE}
+    await db.refresh(enquiry)
+    assert enquiry.status == EnquiryStatus.CONTACTED
+
+
+async def test_demo_owner_previews_but_confirm_is_refused(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    db_engine: AsyncEngine,
+    rzp: FakeRazorpay,
+) -> None:
+    app, _, _ = await owner_app(db, db_app, db_client, db_engine)
+    enquiry = await make_enquiry(db, ref="TS-OWN004")
+    await db.commit()
+    args = {"action": "addNote", "id": enquiry.id, "body": "Called back, no answer."}
+    async with running(app) as http:
+        c = await connect(http, db, await user(db, DEMO, UserRole.OWNER))
+        async with signed_in(app, c.access) as client:
+            shown = await call(client, "manageEnquiry", args)
+            out = await call(
+                client,
+                "confirmAction",
+                {"confirmCode": shown["confirmCode"], "summary": shown["summary"]},
+            )
+    assert out["error"] == pending_actions.DEMO_REFUSED.format(summary=shown["summary"])
+    assert out["error"].startswith("Demo account (read-only) — this would have done: Add a")
+    row = (await db.execute(select(McpPendingAction))).scalar_one()
+    assert row.executed_at is None
+
+
+async def test_money_previews_are_rate_limited_per_connection(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    db_engine: AsyncEngine,
+    rzp: FakeRazorpay,
+) -> None:
+    app, _, _ = await owner_app(db, db_app, db_client, db_engine)
+    app.state.rate_limiter = KeyedLimiter()
+    ref = await pending_ref(db_client, db)
+    args = {"action": "markPaid", "ref": ref}
+    async with running(app) as http:
+        c = await connect(http, db, await user(db, OWNER, UserRole.OWNER))
+        async with signed_in(app, c.access) as client:
+            outs = [await call(client, "manageBooking", args) for _ in range(11)]
+    assert all("approvalUrl" in o for o in outs[:10])
+    assert outs[10] == {"error": pending_actions.TOO_MANY_MONEY}
+
+
+async def test_link_only_actions_return_admin_pages(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    db_engine: AsyncEngine,
+    rzp: FakeRazorpay,
+) -> None:
+    app, ref, _ = await owner_app(db, db_app, db_client, db_engine)
+    async with running(app) as http:
+        c = await connect(http, db, await user(db, OWNER, UserRole.OWNER))
+        async with signed_in(app, c.access) as client:
+            out = await call(client, "manageBooking", {"action": "editTravellers", "ref": ref})
+            bad = await call(client, "manageBooking", {"action": "launchRocket", "ref": ref})
+    assert out["url"] == f"https://tripsmith.test/admin/bookings/{ref}"
+    assert bad["error"].startswith("action must be one of:")

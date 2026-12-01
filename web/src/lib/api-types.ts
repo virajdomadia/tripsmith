@@ -1365,6 +1365,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/mcp-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Route */
+        get: operations["listMcpActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/mcp-actions/approval/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Approval Route */
+        get: operations["getMcpApproval"];
+        put?: never;
+        /**
+         * Approve Route
+         * @description Runs the previewed money action once: 409 `preview_gone` when expired, used or not this
+         *     owner's; 409 `state_changed` when the booking moved on since; 403 for the demo login.
+         */
+        post: operations["approveMcpAction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/money": {
         parameters: {
             query?: never;
@@ -7019,6 +7058,99 @@ export interface components {
              */
             reference?: string | null;
         };
+        /** McpActionList */
+        McpActionList: {
+            /**
+             * Actions
+             * @description Newest first, at most 50
+             */
+            actions: components["schemas"]["McpActionRow"][];
+        };
+        /** McpActionRow */
+        McpActionRow: {
+            /**
+             * App
+             * @description The assistant's self-reported name
+             */
+            app: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * By
+             * @description Who previewed it, by name (shortened for the demo login)
+             */
+            by: string;
+            /** Doneat */
+            doneAt: string | null;
+            /** Error */
+            error: string | null;
+            /** Id */
+            id: string;
+            /** Role */
+            role: string;
+            /**
+             * State
+             * @description awaiting confirm | awaiting approval on the site | done | refused | expired
+             */
+            state: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Tool
+             * @description `<tool>.<action>`, e.g. `manageBooking.refund`
+             */
+            tool: string;
+        };
+        /**
+         * McpApproval
+         * @description `GET /admin/mcp-actions/approval/{code}`: what Approve would do.
+         */
+        McpApproval: {
+            /** App */
+            app: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Demo
+             * @description The demo login: Approve is refused
+             */
+            demo: boolean;
+            /**
+             * Error
+             * @description Why it was refused, once it ran and failed
+             */
+            error: string | null;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "expired" | "done" | "refused";
+            /** Summary */
+            summary: string;
+            /** Tool */
+            tool: string;
+        };
+        /** McpApproved */
+        McpApproved: {
+            /**
+             * Result
+             * @description The booking after the change, in brief
+             */
+            result: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * MealCount
          * @description Included meals over the whole trip, counted from the itinerary.
@@ -12247,6 +12379,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminLeader"];
+                };
+            };
+            /** @description Error envelope (06 C0) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    listMcpActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpActionList"];
+                };
+            };
+            /** @description Error envelope (06 C0) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    getMcpApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpApproval"];
+                };
+            };
+            /** @description Error envelope (06 C0) */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    approveMcpAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpApproved"];
                 };
             };
             /** @description Error envelope (06 C0) */
