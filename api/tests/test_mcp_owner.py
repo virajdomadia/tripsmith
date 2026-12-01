@@ -333,7 +333,7 @@ async def test_demo_owner_previews_but_confirm_is_refused(
     enquiry = await make_enquiry(db, ref="TS-OWN004")
     await db.commit()
     # A bidi override and a zero-width space never reach the summary or the stored row.
-    args = {"action": "addNote", "id": enquiry.id, "body": "Called back,‮ no​ answer."}
+    args = {"action": "addNote", "id": enquiry.id, "body": "Called back,\u202e no\u200b answer."}
     async with running(app) as http:
         c = await connect(http, db, await user(db, DEMO, UserRole.OWNER))
         async with signed_in(app, c.access) as client:
