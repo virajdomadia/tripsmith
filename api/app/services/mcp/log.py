@@ -43,7 +43,7 @@ def clean_args(value: dict[str, Any]) -> dict[str, Any]:
 
 def _clean(value: Any, depth: int) -> Any:
     if isinstance(value, str):
-        return redact(value)[:MAX_TEXT]
+        return redact(value).replace(chr(0), "")[:MAX_TEXT]  # JSONB refuses NUL (review v4 M2)
     if value is None or isinstance(value, bool | int | float):
         return value
     if depth >= MAX_DEPTH:

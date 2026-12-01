@@ -10,7 +10,7 @@ from app.schemas import ApiModel
 from app.schemas.bookings import Quote
 from app.schemas.changes import ChangeOffer
 from app.schemas.details import ChecklistItem, Readiness, TravellerDetailsBlock
-from app.schemas.enquiries import CONTROL_RE
+from app.schemas.enquiries import CONTROL_RE, visible
 from app.schemas.extras import BookedAddon, ExtrasOffer
 from app.schemas.reviews import AccountReview
 from app.schemas.trip_pack import CalendarBlock, TripPack
@@ -193,7 +193,7 @@ class CancellationRequest(ApiModel):
     @field_validator("reason", mode="before")
     @classmethod
     def _strip(cls, v: object) -> object:
-        return v.strip() if isinstance(v, str) else v
+        return visible(v).strip() if isinstance(v, str) else v
 
     @field_validator("reason")
     @classmethod

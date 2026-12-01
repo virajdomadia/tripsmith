@@ -49,5 +49,5 @@ const escapeHtml = (s: string) =>
 /** Moves the browser on to the assistant, with a link in case it doesn't. */
 function handoffPage(to: string): string {
   const href = escapeHtml(to);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${href}"><title>Back to your assistant</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;color:#14202b"><p>Taking you back to your assistant.</p><p><a href="${href}">Continue</a></p></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=${href}"><title>Back to your assistant</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;color:#14202b"><p><b>Tripsmith</b></p><p>Taking you back to your assistant.</p><p><a href="${href}">Continue</a></p><p style="color:#5b6670">If nothing happens, you can close this tab and go back to your assistant.</p></body></html>`;
 }

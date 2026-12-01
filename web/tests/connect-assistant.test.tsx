@@ -2,7 +2,11 @@
 // MCP 4.2: the consent step (sign-in returns to it, Allow/Cancel post) and Connected apps.
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POST as disconnect } from '../src/app/api/account/connected-apps/[id]/route';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import nextConfig from '../next.config';
+import { POST as disconnect } from '../src/app/api/account/connected-apps/disconnect/route';
+import { POST as logout } from '../src/app/api/auth/logout/route';
 import { POST as consent } from '../src/app/api/oauth/consent/route';
 import { ConnectedApps } from '../src/components/site/account/ConnectedApps';
 import { safeAccountNext, safeNext } from '../src/lib/auth/gate';
@@ -82,11 +86,30 @@ describe('POST /api/oauth/consent', () => {
 });
 
 describe('Connected apps', () => {
+  it('posts Disconnect to a route Next serves itself, not to the /api rewrite', async () => {
+    // UI review v4 H1: Next runs `afterFiles` rewrites before dynamic routes, so the form's old
+    // target `/api/account/connected-apps/[id]` went to the api (404). A static route file wins
+    // over the rewrite; this follows the form's real action to the file Next would serve.
+    render(
+      <ConnectedApps
+        to="account"
+        apps={[{ id: 'g1', name: 'Claude', connectedAt: '2026-11-30T05:00:00Z', lastUsedAt: null }]}
+      />,
+    );
+    const form = screen.getByRole('button', { name: 'Disconnect Claude' }).closest('form')!;
+    const action = form.getAttribute('action')!;
+    expect(action).not.toMatch(/\[|g1/);
+    expect(existsSync(join(__dirname, '..', 'src', 'app', action, 'route.ts'))).toBe(true);
+    const rewrites = (await nextConfig.rewrites!()) as { source: string }[];
+    expect(rewrites.map((r) => r.source)).toContain('/api/:path*'); // what it must beat
+    expect(new FormData(form).get('id')).toBe('g1');
+  });
+
   it('disconnects through the api and returns to the list it came from', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-    const res = await disconnect(formPost('/api/account/connected-apps/abc123', { to: 'admin' }), {
-      params: Promise.resolve({ id: 'abc123' }),
-    });
+    const res = await disconnect(
+      formPost('/api/account/connected-apps/disconnect', { id: 'abc123', to: 'admin' }),
+    );
     expect(res.headers.get('location')).toBe('http://web.test/admin/connected-apps?apps=revoked');
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('http://api.test/account/connected-apps/abc123');
@@ -108,5 +131,19 @@ describe('Connected apps', () => {
     cleanup();
     render(<ConnectedApps to="account" apps={[]} />);
     expect(screen.getByText(/No assistant is connected/)).toBeTruthy();
+  });
+});
+
+describe('consent page links', () => {
+  it('a sign-out from the consent page comes back to the same request', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    const res = await logout(
+      formPost('/api/auth/logout', { to: 'account', next: '/oauth/authorize?request=abc.def' }),
+    );
+    expect(res.headers.get('location')).toBe('http://web.test/oauth/authorize?request=abc.def');
+    const elsewhere = await logout(
+      formPost('/api/auth/logout', { to: 'account', next: 'https://evil.example/x' }),
+    );
+    expect(elsewhere.headers.get('location')).toBe('http://web.test/account/sign-in?signedout=1');
   });
 });
