@@ -7,23 +7,17 @@ const BACK: Record<string, string> = {
 };
 
 /**
- * `POST /api/account/connected-apps/{id}` — Disconnect on a Connected apps list (MCP 4.2), a
- * native form post: the api revokes the grant (every token of that assistant stops at once),
- * then the browser goes back to the list it came from (`to`: account or admin).
+ * `POST /api/account/connected-apps/disconnect` — Disconnect on a Connected apps list (MCP 4.2),
+ * a native form post with the grant's `id`: the api revokes the grant (every token of that
+ * assistant stops at once), then the browser goes back to the list it came from (`to`: account
+ * or admin). A static path on purpose (UI review v4 H1): Next runs the `/api/:path*` rewrite
+ * before dynamic routes, so a `[id]` route here was never reached.
  */
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> },
-): Promise<Response> {
+export async function POST(request: Request): Promise<Response> {
   if (!isSameOriginPost(request)) return new Response('Forbidden', { status: 403 });
-  const { id } = await params;
-  let to = 'account';
-  try {
-    to = String((await request.formData()).get('to') ?? 'account');
-  } catch {
-    // no form body: back to My trips
-  }
-  const back = BACK[to] ?? BACK.account!;
+  const form = await request.formData().catch(() => undefined);
+  const id = String(form?.get('id') ?? '');
+  const back = BACK[String(form?.get('to') ?? 'account')] ?? BACK.account!;
   if (!ID.test(id)) return seeOther(new URL(back.replace('revoked', 'failed'), request.url));
   const res = await forwardAuth(`/account/connected-apps/${id}`, request, undefined, 'DELETE');
   const done = res?.status === 204;
