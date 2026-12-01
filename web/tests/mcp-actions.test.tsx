@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // MCP 4.3: the admin's list of what assistants asked to change.
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { McpActions, type McpAction } from '../src/components/admin/mcp/McpActions';
 
@@ -24,10 +24,22 @@ describe('McpActions', () => {
     render(
       <McpActions actions={[row, { ...row, id: 'a2', state: 'refused', error: 'No refund' }]} />,
     );
-    expect(screen.getByText('Waiting for your approval here')).toBeTruthy();
+    expect(screen.getByText('Waiting: open the approval link from your assistant')).toBeTruthy();
     expect(screen.getByText('Refused')).toBeTruthy();
     expect(screen.getByText('No refund')).toBeTruthy();
     expect(screen.getAllByText(/via Claude/)).toHaveLength(2);
+  });
+
+  it('hides expired previews by default and pages ten at a time (review v4 F6)', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...row, id: `d${i}`, state: 'done' }));
+    render(<McpActions actions={[...many, { ...row, id: 'x', state: 'expired' }]} />);
+    expect(screen.queryByText('Expired')).toBeNull();
+    expect(screen.getAllByText('Done')).toHaveLength(10);
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }));
+    expect(screen.getAllByText('Done')).toHaveLength(12);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'all' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show 3 more' }));
+    expect(screen.getByText('Expired')).toBeTruthy();
   });
 
   it('has an empty state', () => {

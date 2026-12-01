@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { PageHead } from '@/components/admin/PageHead';
 import { ApproveAction } from '@/components/admin/mcp/ApproveAction';
 import { api, ApiRequestError, type GetResponse } from '@/lib/api';
@@ -17,7 +18,9 @@ const time = (iso: string) =>
 
 const CLOSED: Record<Exclude<Approval['state'], 'pending'>, string> = {
   done: 'Already approved and done.',
-  refused: 'This was approved, but Tripsmith refused it:',
+  'needs attention': 'Approved, but something did not go through.',
+  refused: 'This was not made: Tripsmith refused it.',
+  unknown: 'Approved, but no outcome was recorded. Check the booking before trying again.',
   expired: 'This approval link has expired. Ask your assistant for a new preview.',
 };
 
@@ -42,10 +45,15 @@ export default async function ApprovePage({ params }: { params: Promise<{ code: 
       />
       <div className="grid max-w-[640px] gap-5">
         {a === null ? (
-          <p className="text-[15px] text-ink2">
-            Nothing is waiting at this link for this owner login. Approval links work only for the
-            owner who connected the assistant.
-          </p>
+          <div className="grid gap-2">
+            <p className="text-[15px] text-ink2">
+              Nothing is waiting at this link for this owner login. Approval links work only for the
+              owner who connected the assistant.
+            </p>
+            <Link href="/admin/connected-apps" className="text-sm font-semibold underline">
+              Open Connected apps
+            </Link>
+          </div>
         ) : (
           <>
             <section className="grid gap-3 rounded-card border border-line bg-bg p-5">
@@ -63,9 +71,16 @@ export default async function ApprovePage({ params }: { params: Promise<{ code: 
             {a.state === 'pending' ? (
               <ApproveAction code={code} demo={a.demo} />
             ) : (
-              <p role="status" className="text-[15px] text-ink2">
-                {CLOSED[a.state]} {a.state === 'refused' && a.error}
-              </p>
+              <div role="status" className="grid gap-2 text-[15px] text-ink2">
+                <p className="font-semibold">{CLOSED[a.state]}</p>
+                {a.message && <p>{a.message}</p>}
+                {(a.warning ?? a.error) && (
+                  <p className="font-semibold text-bad">{a.warning ?? a.error}</p>
+                )}
+                <Link href="/admin/connected-apps" className="text-sm font-semibold underline">
+                  Open Connected apps
+                </Link>
+              </div>
             )}
           </>
         )}

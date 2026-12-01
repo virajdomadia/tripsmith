@@ -10411,7 +10411,7 @@
       "McpActionList": {
         "properties": {
           "actions": {
-            "description": "Newest first, at most 50",
+            "description": "Newest first, at most 50; the demo login sees only the demo logins' own",
             "items": {
               "$ref": "#/components/schemas/McpActionRow"
             },
@@ -10470,6 +10470,7 @@
                 "type": "null"
               }
             ],
+            "description": "Why it was refused, or what needs attention",
             "title": "Error"
           },
           "id": {
@@ -10481,7 +10482,7 @@
             "type": "string"
           },
           "state": {
-            "description": "awaiting confirm | awaiting approval on the site | done | refused | expired",
+            "description": "awaiting confirm | awaiting approval on the site | done | needs attention | refused | unknown | expired",
             "title": "State",
             "type": "string"
           },
@@ -10551,12 +10552,26 @@
             "title": "Expiresat",
             "type": "string"
           },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Once done: what happened, in a sentence",
+            "title": "Message"
+          },
           "state": {
             "enum": [
               "pending",
               "expired",
               "done",
-              "refused"
+              "needs attention",
+              "refused",
+              "unknown"
             ],
             "title": "State",
             "type": "string"
@@ -10568,6 +10583,18 @@
           "tool": {
             "title": "Tool",
             "type": "string"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Once done: what did not go through (e.g. a refund Razorpay refused)",
+            "title": "Warning"
           }
         },
         "required": [

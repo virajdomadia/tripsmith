@@ -106,12 +106,23 @@ export default function DevelopersPage() {
           and medical details never go through it: those stay on this site. Disconnect it any time
           from <Link href="/account#connected-apps">My trips</Link>.
         </p>
+      </section>
+
+      <section className="mt-10 max-w-[70ch]" aria-labelledby="owner">
+        <h2 id="owner" className="text-xl">
+          The agency owner (sign in)
+        </h2>
         <p className="mt-3 text-ink2">
-          The agency owner can connect the same URL with the owner sign-in and run the whole admin
-          from the assistant: read bookings, enquiries, the calendar and reports, and preview any
-          admin action. Anything that moves money (a refund, marking a booking paid, a move, a
-          counter booking) is never approved inside the assistant: it returns a link, and the owner
-          approves it on this site. The public demo owner login can preview but never approve.
+          The owner connects the same URL and signs in with the owner email and password. The
+          assistant can then read the whole admin (bookings, enquiries, the calendar, reports) and
+          preview any admin action. Each preview is a summary that shows everything the change will
+          do, in full. Changes that don&apos;t move money (a coupon, a package, a reply to an
+          enquiry, emailing or cancelling a payment link) happen in the assistant after the owner
+          says yes to that summary, and can send emails or reach Razorpay. Anything that moves money
+          (a refund, marking a booking paid, a move, a counter booking) is never approved inside the
+          assistant: it returns a link, and the owner approves it on this site. What a customer or
+          visitor typed comes back labelled as theirs, never as instructions. The public demo owner
+          login can preview but never approve.
         </p>
       </section>
 
@@ -127,7 +138,7 @@ export default function DevelopersPage() {
           </li>
           <li>
             Signed in: 600 requests an hour per connection and 20 confirmed changes an hour per
-            account.
+            account. The owner also gets 10 money previews an hour per connection.
           </li>
           <li>
             No payments go through MCP. Your name, phone and email go through it only to send an

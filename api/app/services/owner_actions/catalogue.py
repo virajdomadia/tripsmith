@@ -31,7 +31,7 @@ from app.services.booking.after_capture import Notify
 from app.services.catalog import admin_destinations, admin_leaders, admin_packages
 from app.services.catalog.cover_url import check_cover_url
 from app.services.email.waitlist import walk_and_send
-from app.services.owner_actions.common import changes_text, day, dump, merged, need, parse, rs
+from app.services.owner_actions.common import changes_text, dump, fields_text, merged, need, parse
 from app.services.pending_actions import Action, Ctx, Plan
 
 # --- the chains the package routes used to hold -----------------------------------------------
@@ -82,14 +82,9 @@ def check_image_url(state: Any, url: str | None, *, leader: bool) -> None:
 # --- coupons ------------------------------------------------------------------------------------
 
 
-def _coupon_terms(c: CouponInput) -> str:
-    off = f"{c.percent}% off" if c.percent else f"{rs(c.amount_paise or 0)} off"
-    return f"{c.code.upper()} ({c.kind.value}, {off})"
-
-
 async def plan_coupon_create(db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx) -> Plan:
     payload = parse(CouponInput, args.get("input"), "the coupon")
-    summary = f"Create coupon {_coupon_terms(payload)}."
+    summary = f"Create coupon {payload.code.upper()}: {fields_text(dump(payload))}."
     return Plan(summary, {}, {"input": dump(payload)})
 
 
@@ -133,7 +128,9 @@ async def plan_coupon_active(db: AsyncSession, user: User, args: dict[str, Any],
     current, active = await _coupon(db, args), _active(args)
     verb = "Turn on" if active else "Turn off"
     return Plan(
-        f"{verb} coupon {current['code']}.", current, {"id": current["id"], "active": active}
+        f"{verb} coupon {current['code']} (active: {'yes' if active else 'no'}).",
+        current,
+        {"id": current["id"], "active": active},
     )
 
 
@@ -171,8 +168,8 @@ def _pkg_name(p: dict[str, Any]) -> str:
 async def plan_package_create(db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx) -> Plan:
     payload = parse(PackageInput, args.get("input"), "the package")
     summary = (
-        f'Create a draft package "{payload.name}" ({payload.slug}), {payload.nights} nights. '
-        "It stays a draft until you publish it."
+        f'Create a draft package "{payload.name}" ({payload.slug}); it stays a draft until you '
+        f"publish it. {fields_text(dump(payload))}."
     )
     return Plan(summary, {}, {"input": dump(payload)})
 
@@ -206,7 +203,11 @@ async def plan_package_status(db: AsyncSession, user: User, args: dict[str, Any]
         status = PackageStatus(args.get("status"))
     except ValueError:
         raise ApiError("validation", "status must be draft or live") from None
-    note = " Open new-date alerts for it are emailed." if status is PackageStatus.LIVE else ""
+    note = (
+        " It goes on the public site and open new-date alerts for it are emailed."
+        if status is PackageStatus.LIVE
+        else " It leaves the public site, so no new bookings."
+    )
     summary = f"Set package {_pkg_name(current)} to {status.value} (now {current['status']}).{note}"
     return Plan(summary, current, {"id": current["id"], "status": status.value})
 
@@ -240,7 +241,7 @@ async def plan_package_departure(
     current = await _package(db, args)
     payload = parse(NewDepartureInput, args.get("input"), "the departure")
     summary = (
-        f"Add a departure on {day(payload.date)} to package {_pkg_name(current)}. "
+        f"Add a departure to package {_pkg_name(current)}: {fields_text(dump(payload))}. "
         "Open new-date alerts for it are emailed."
     )
     return Plan(summary, current, {"id": current["id"], "input": dump(payload)})
@@ -280,7 +281,7 @@ async def plan_destination_create(
 ) -> Plan:
     payload = parse(DestinationInput, args.get("input"), "the destination")
     check_image_url(ctx.state, payload.cover_url, leader=False)
-    summary = f'Create destination "{payload.name}" ({payload.slug}), region {payload.region}.'
+    summary = f'Create destination "{payload.name}": {fields_text(dump(payload))}.'
     return Plan(summary, {}, {"input": dump(payload)})
 
 
@@ -338,7 +339,7 @@ async def _leader(db: AsyncSession, args: dict[str, Any]) -> dict[str, Any]:
 async def plan_leader_create(db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx) -> Plan:
     payload = parse(LeaderInput, args.get("input"), "the trip leader")
     check_image_url(ctx.state, payload.photo_url, leader=True)
-    summary = f'Add trip leader "{payload.name}" ({payload.slug}).'
+    summary = f'Add trip leader "{payload.name}": {fields_text(dump(payload))}.'
     return Plan(summary, {}, {"input": dump(payload)})
 
 

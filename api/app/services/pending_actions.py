@@ -48,7 +48,7 @@ CONFIRM_LIMIT = 20  # confirmed writes per user per hour
 HOUR = 3600
 PREVIEW_GONE = (
     "That preview has expired, was already used, or its summary was changed. Run the tool again "
-    "for a new preview, show the customer the new summary, and pass it to confirmAction exactly "
+    "for a new preview, show the new summary word for word, and pass it to confirmAction exactly "
     "as returned."
 )
 STATE_CHANGED = "This booking changed since the preview. Run the tool again for a new preview."
@@ -61,15 +61,26 @@ ON_SITE = (
     "This change moves money, so it is approved on Tripsmith's admin site, never here. Give the "
     "owner the approvalUrl from the preview."
 )
-DEMO_REFUSED = "Demo account (read-only) — this would have done: {summary} Nothing was changed."
+DEMO_REFUSED = "Demo account (read-only) - this would have done: {summary} Nothing was changed."
 TOO_MANY_MONEY = "Too many money previews from this connection in the last hour. Try later."
 APPROVAL_NEXT = (
     "Nothing has changed yet. This moves money, so the owner approves it on Tripsmith's admin "
     "site: give them the approvalUrl to open while signed in as the owner. The link works once, "
     "for 15 minutes. Afterwards check the result with a read tool."
 )
+DEMO_APPROVAL_NEXT = (
+    "Nothing has changed, and nothing will: this is the read-only demo login, so this change "
+    "can't be approved. The approvalUrl only shows the summary."
+)
+SUMMARY_MAX = 6000
+TOO_LONG = (
+    "This change is too long to show in full in one summary, and a change is approved only on "
+    "its whole summary. Make it in smaller steps (fewer fields at a time), or on the admin site."
+)
+UNEXPECTED = "Failed unexpectedly. Check the booking or item before trying again."
 PREVIEW_NEXT = (
-    "Nothing has changed yet. Show the customer this summary word for word. Call confirmAction "
+    "Nothing has changed yet. Show this summary word for word to the person you are helping "
+    "(the customer, or the owner on an owner login). Call confirmAction "
     "with this confirmCode and the same summary, unchanged, only after they say yes in this "
     "conversation. The code expires in 5 minutes."
 )
@@ -142,9 +153,13 @@ async def preview(
         if not hit.allowed:
             raise ApiError("rate_limited", TOO_MANY_MONEY)
     try:
-        plan = await action.plan(db, await fresh_user(db, user_id), args, ctx)
+        user = await fresh_user(db, user_id)
+        demo = user.email.lower() in ctx.state.settings.read_only_emails()
+        plan = await action.plan(db, user, args, ctx)
     finally:
         await db.rollback()  # a plan only reads
+    if len(plan.summary) > SUMMARY_MAX:  # review v4 H1: never a cut summary
+        raise ApiError("validation", TOO_LONG)
     if plan.link is not None:
         return {"summary": plan.summary, "url": plan.link, **plan.extra}
     code = secrets.token_urlsafe(24)
@@ -169,7 +184,7 @@ async def preview(
             "approvalUrl": f"{site}/admin/approve/{code}",
             "expiresInSeconds": APPROVAL_TTL,
             **plan.extra,
-            "next": APPROVAL_NEXT,
+            "next": DEMO_APPROVAL_NEXT if demo else APPROVAL_NEXT,
         }
     return {
         "summary": plan.summary,
@@ -218,6 +233,7 @@ async def confirm(
                 McpPendingAction.tool,
                 McpPendingAction.args,
                 McpPendingAction.fingerprint,
+                McpPendingAction.summary,
             )
         )
     ).first()
@@ -294,6 +310,7 @@ async def approve(
                 McpPendingAction.tool,
                 McpPendingAction.args,
                 McpPendingAction.fingerprint,
+                McpPendingAction.summary,
             )
         )
     ).first()
@@ -306,7 +323,8 @@ async def approve(
 async def _execute(
     db: AsyncSession, actions: Mapping[str, Action], claimed: Any, user_id: str, ctx: Ctx
 ) -> dict[str, Any]:
-    """Plan again on a claimed row, refuse if the facts changed, run, record."""
+    """Plan again on a claimed row, refuse if the facts changed, run, record. Any failure is
+    recorded on the row, so it never reads as done (review v4 M3)."""
     row_id, action, args = claimed.id, actions[claimed.tool], dict(claimed.args)
     try:
         plan = await action.plan(db, await fresh_user(db, user_id), args, ctx)
@@ -319,6 +337,12 @@ async def _execute(
         await db.rollback()
         await _record(db, row_id, {"error": exc.message})
         raise
+    except Exception:
+        log.exception("pending action %s failed", claimed.tool)
+        await db.rollback()
+        await _record(db, row_id, {"error": UNEXPECTED})
+        raise
+    result.setdefault("message", f"Done. What was approved: {claimed.summary}")
     await _record(db, row_id, result)
     return result
 
