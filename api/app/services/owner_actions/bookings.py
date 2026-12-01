@@ -20,7 +20,8 @@ from app.infra.client_ip import RateLimited
 from app.infra.ratelimit import RateLimiter
 from app.infra.razorpay import Razorpay
 from app.models import Departure, Enquiry, Package, User, WaitlistEntry
-from app.models.enums import WaitlistState
+from app.models.enums import RefundStatus, WaitlistState
+from app.routers.admin import limits as rzp_limits
 from app.schemas.admin_bookings import (
     AdminBooking,
     ExtendDueInput,
@@ -40,11 +41,15 @@ from app.services.email.changes import send_change_emails
 from app.services.email.details import email_details_link
 from app.services.email.waitlist import send_due
 from app.services.format import short_name
-from app.services.owner_actions.common import day, dump, need, parse, rs
+from app.services.owner_actions.common import day, dump, fields_text, need, parse, rs, text
 from app.services.pending_actions import Action, Ctx, Plan
 
 DETAILS_LINK_LIMIT = 3  # P19: per booking per day
 DETAILS_LINK_WINDOW = 24 * 60 * 60
+FREE_COUNTER = (
+    "This comes to Rs 0, and the counter takes no free booking (the site refuses it too). "
+    "Lower the discount."
+)
 
 # --- the chains the desk's routes used to hold ------------------------------------------------
 
@@ -54,6 +59,21 @@ def razorpay_of(state: Any) -> Razorpay:
     if rzp is None:
         raise ApiError("internal", "Razorpay isn't set up here", status=503)
     return rzp
+
+
+async def razorpay_limit(state: Any, ref: str) -> None:
+    """The admin routes' `owner_razorpay_limit` per booking, for the link actions an assistant
+    confirms (they reach Razorpay too)."""
+    if not state.settings.public_demo_owner:
+        return
+    limiter: RateLimiter = state.rate_limiter
+    hit = await limiter.hit(
+        f"owner-rzp:{ref}",
+        limit=rzp_limits.PER_BOOKING_LIMIT,
+        window_seconds=rzp_limits.WINDOW_SECONDS,
+    )
+    if not hit.allowed:
+        raise RateLimited(hit.retry_after, rzp_limits.MESSAGE)
 
 
 async def move_and_notify(
@@ -137,6 +157,31 @@ async def _booking(
 
 
 def _brief(b: AdminBooking) -> dict[str, Any]:
+    """The booking after a change, with one plain sentence; `warning` when a refund did not go
+    through (review v4 F2: never shown as simply done)."""
+    done = RefundStatus.PROCESSED
+    refunded = sum(r.amount_paise for r in b.refunds if r.status == done)
+    stuck = [
+        r for r in b.refunds if r.status != done and (r.error or r.status == RefundStatus.FAILED)
+    ]
+    on_way = [
+        r
+        for r in b.refunds
+        if r.status == RefundStatus.REQUESTED and r.razorpay_refund_id and not r.error
+    ]
+    message = (
+        f"Booking {b.ref} is now {b.status.value.replace('_', ' ')}. Total {rs(b.total_paise)}"
+    )
+    message += f"; paid {rs(b.paid_paise)} after refunds"
+    message += f"; refunded {rs(refunded)}." if refunded else "."
+    message += "".join(
+        f" Refund of {rs(r.amount_paise)} sent; Razorpay is finishing it." for r in on_way
+    )
+    warning = " ".join(
+        f"Refund of {rs(r.amount_paise)} not sent: {r.error or 'Razorpay refused it'}. "
+        "Retry it from the booking."
+        for r in stuck
+    )
     return {
         "ref": b.ref,
         "status": b.status.value,
@@ -144,6 +189,8 @@ def _brief(b: AdminBooking) -> dict[str, Any]:
         "paidPaise": b.paid_paise,
         "refundToSendPaise": b.refund_to_send_paise,
         "refundOfflinePaise": b.refund_offline_paise,
+        "message": message,
+        **({"warning": warning} if warning else {}),
     }
 
 
@@ -156,6 +203,10 @@ def _note(
 ) -> str | None:
     value = parse(model, {key: args.get(key)}).model_dump()[key]
     return value if isinstance(value, str) else None
+
+
+def _said(note: str | None) -> str:
+    return f' Note: "{text(note)}".' if note else ""
 
 
 # --- not money: approved in the assistant ------------------------------------------------------
@@ -172,8 +223,8 @@ async def plan_extend(db: AsyncSession, user: User, args: dict[str, Any], ctx: C
             f"Pick a day after {day(b.balance.due_on)} and by {day(b.balance.extend_until)}",
         )
     summary = (
-        f"Move the balance due day of {label} ({rs(b.balance.balance_paise)} to pay) from "
-        f"{day(b.balance.due_on)} to {day(due)}. Reminders follow the new day."
+        f"Move the balance due day of {label} from {day(b.balance.due_on)} to {day(due)}; "
+        f"{rs(b.balance.balance_paise)} is still to pay. Reminders follow the new day."
     )
     return Plan(summary, facts, {"ref": b.ref, "dueOn": due.isoformat()})
 
@@ -200,6 +251,7 @@ async def plan_check_link(db: AsyncSession, user: User, args: dict[str, Any], ct
 async def run_check_link(
     db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx
 ) -> dict[str, Any]:
+    await razorpay_limit(ctx.state, args["ref"])
     await links.sync_link(db, args["ref"], razorpay_of(ctx.state), Notify.of(ctx.state))
     return _brief(await desk.get_booking(db, args["ref"]))
 
@@ -218,6 +270,7 @@ async def plan_cancel_link(db: AsyncSession, user: User, args: dict[str, Any], c
 async def run_cancel_link(
     db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx
 ) -> dict[str, Any]:
+    await razorpay_limit(ctx.state, args["ref"])
     return _brief(await cancel_link_and_offer(db, ctx.state, args["ref"], by=user.id))
 
 
@@ -332,7 +385,7 @@ async def plan_mark_paid(db: AsyncSession, user: User, args: dict[str, Any], ctx
         raise _refuse("Only a pending (or lapsed) booking can be marked paid")
     if b.seats_short > 0:
         raise _refuse(f"The party no longer fits: {b.seats_short} seat(s) short", "seats_short")
-    ref_text = f' Reference: "{reference}".' if reference else ""
+    ref_text = f' Reference: "{text(reference)}".' if reference else ""
     summary = (
         f"Record {rs(b.total_paise - b.paid_paise)} received offline for {label} and confirm "
         f"it; the customer gets the confirmation email.{ref_text}"
@@ -352,7 +405,7 @@ async def plan_balance_paid(db: AsyncSession, user: User, args: dict[str, Any], 
     reference = _note(MarkPaidInput, args, "reference")
     if b.balance is None or not b.balance.can_mark_paid:
         raise _refuse("This booking has no balance to settle", "not_on_deposit")
-    ref_text = f' Reference: "{reference}".' if reference else ""
+    ref_text = f' Reference: "{text(reference)}".' if reference else ""
     summary = (
         f"Record the balance of {rs(b.balance.balance_paise)} received offline for {label}; it "
         f"is then paid in full and the customer emailed.{ref_text}"
@@ -389,9 +442,12 @@ async def plan_move(db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx
         if q.owed_paise
         else "Nothing more to pay or refund."
     )
+    rest = {k: v for k, v in wanted.items() if k != "departureId"}
+    details = f" Details: {fields_text(rest)}." if rest else ""
     summary = (
-        f"Move {label} to {day(target)}. New fare {rs(q.fare_paise)}, fee {rs(q.fee_paise)}, "
-        f"new total {rs(q.total_paise)} (paid {rs(q.paid_paise)}). {money} The customer is emailed."
+        f"Move {label} to {day(target)}. New fare {rs(q.fare_paise)} plus fee {rs(q.fee_paise)} "
+        f"= new total {rs(q.total_paise)}; paid so far {rs(q.paid_paise)}. {money} "
+        f"The customer is emailed.{details}"
     )
     facts = {**facts, "quote": dump(q)}
     stored = {"ref": b.ref, **wanted, "expectedNetPaise": payload.expected_net_paise}
@@ -408,7 +464,8 @@ async def plan_refund(db: AsyncSession, user: User, args: dict[str, Any], ctx: C
     note = _note(RefundMadeInput, args, "note")
     if b.refund_to_send_paise <= 0:
         raise _refuse("There is no refund to send on this booking", "no_refund")
-    summary = f"Refund {rs(b.refund_to_send_paise)} through Razorpay to the customer of {label}."
+    amount = rs(b.refund_to_send_paise)
+    summary = f"Refund {amount} through Razorpay to the customer of {label}.{_said(note)}"
     return Plan(summary, facts, {"ref": b.ref, "note": note})
 
 
@@ -427,7 +484,7 @@ async def plan_record_refund(db: AsyncSession, user: User, args: dict[str, Any],
         raise _refuse("No offline refund is waiting on this booking", "no_refund")
     summary = (
         f"Record that {rs(b.refund_offline_paise)} was handed back offline to the customer of "
-        f"{label}."
+        f"{label}.{_said(note)}"
     )
     return Plan(summary, facts, {"ref": b.ref, "note": note})
 
@@ -448,7 +505,10 @@ async def plan_remove_addon(db: AsyncSession, user: User, args: dict[str, Any], 
         raise ApiError("not_found", "No such add-on on this booking (or it was taken off)")
     if not b.can_remove_addons:
         raise _refuse("Add-ons come off only a confirmed or part-paid booking")
-    summary = f'Take "{addon.name}" off {label} and refund its {rs(addon.amount_paise)} in full.'
+    summary = (
+        f'Take "{addon.name}" off {label} and refund its {rs(addon.amount_paise)} in full.'
+        f"{_said(note)}"
+    )
     return Plan(summary, facts, {"ref": b.ref, "addonId": addon_id, "note": note})
 
 
@@ -484,13 +544,15 @@ async def plan_resolve(db: AsyncSession, user: User, args: dict[str, Any], ctx: 
             raise ApiError(
                 "validation", f"The refund can be at most what was paid, {rs(b.paid_paise)}"
             )
+        policy = rs(c.suggested_refund_paise)
+        less = " (less than" if refund < c.suggested_refund_paise else " (the"
         what = (
             f"Approve the cancellation of {label}: the booking is cancelled, its seats freed, "
-            f"and {rs(refund)} refunded (the policy suggests {rs(c.suggested_refund_paise)})."
+            f"and {rs(refund)} refunded{less} policy's {policy})."
         )
     else:
         what = f"Reject the cancellation request of {label}: the booking stands."
-    summary = f'{what} The customer is emailed this note: "{payload.note}".'
+    summary = f'{what} The customer is emailed this note: "{text(payload.note)}"'
     return Plan(summary, facts, {"ref": b.ref, **dump(payload)})
 
 
@@ -562,17 +624,35 @@ async def plan_counter(db: AsyncSession, user: User, args: dict[str, Any], ctx: 
     pkg = await db.get(Package, dep.package_id) if dep else None
     if dep is None or pkg is None:
         raise ApiError("not_found", "Departure not found")
-    take = {
-        "paid": f"{rs(quote.total_paise)} taken now ({req.method}), confirmed at once",
-        "deposit": f"the deposit taken now ({req.method}), the balance due later",
-        "link": f"a Razorpay payment link for the {req.link_pay} amount, seats held until paid",
-    }[req.settle]
+    if quote.total_paise <= 0:  # the site's counter takes no free booking either
+        raise ApiError("validation", FREE_COUNTER)
+    total, dep_offer = rs(quote.total_paise), quote.deposit
+    on_deposit = req.settle == "deposit" or (req.settle == "link" and req.link_pay == "deposit")
+    if on_deposit and dep_offer is None:
+        raise _refuse("This trip offers no deposit on this date; take it in full", "no_deposit")
+    later = (
+        f"the balance of {rs(dep_offer.balance_paise)} is due by {day(dep_offer.due_on)}"
+        if dep_offer
+        else ""
+    )
+    if req.settle == "paid":
+        take = f"{total} taken now ({req.method}), confirmed at once"
+    elif req.settle == "deposit" and dep_offer:
+        take = f"a deposit of {rs(dep_offer.amount_paise)} taken now ({req.method}); {later}"
+    elif on_deposit and dep_offer:
+        take = (
+            f"a Razorpay payment link for the deposit of {rs(dep_offer.amount_paise)}, seats "
+            f"held until paid; then {later}"
+        )
+    else:
+        take = f"a Razorpay payment link for the full {total}, seats held until paid"
+    stored = {k: v for k, v in dump(req).items() if k in _COUNTER_KEYS}
+    shown = {k: v for k, v in stored.items() if k != "departureId"}
     summary = (
         f"Book {pkg.name} on {day(dep.date)} at the counter for enquiry {enquiry.ref} "
         f"({short_name(enquiry.name)}), {len(req.travellers)} traveller(s), total "
-        f"{rs(quote.total_paise)}: {take}."
+        f"{total}: {take}. Details: {fields_text(shown)}."
     )
-    stored = {k: v for k, v in dump(req).items() if k in _COUNTER_KEYS}
     stored |= {"enquiryId": enquiry.id, "expectedTotalPaise": quote.total_paise}
     return Plan(summary, {"quote": dump(quote)}, stored)
 

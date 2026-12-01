@@ -49,7 +49,9 @@ async def list_route(
 ) -> McpActionList:
     response.headers.update(NO_STORE)
     demo = is_read_only(request, owner)
-    return McpActionList.model_validate(shape({"actions": await mcp_actions.recent(db)}, demo=demo))
+    only = request.app.state.settings.read_only_emails() if demo else None
+    rows = await mcp_actions.recent(db, only_emails=only)
+    return McpActionList.model_validate(shape({"actions": rows}, demo=demo, quote=False))
 
 
 @router.get(
@@ -69,7 +71,7 @@ async def approval_route(
         raise ApiError("not_found", NOT_FOUND)
     app = await db.get(OAuthClient, row.client_id)
     state = mcp_actions.state_of(row, dt.datetime.now(dt.UTC))
-    error = (row.result or {}).get("error") if row.executed_at else None
+    result = (row.result or {}) if row.executed_at else {}
     return McpApproval(
         summary=row.summary,
         tool=row.tool,
@@ -78,7 +80,9 @@ async def approval_route(
         expires_at=row.expires_at,
         state="pending" if state.startswith("awaiting") else state,  # type: ignore[arg-type]
         demo=demo,
-        error=error,
+        error=result.get("error"),
+        message=result.get("message"),
+        warning=result.get("warning"),
     )
 
 
@@ -101,4 +105,4 @@ async def approve_route(
     now = dt.datetime.now(dt.UTC)
     ctx = pending_actions.Ctx(state=request.app.state, today=ist_today(), now=now)
     done = await pending_actions.approve(db, owner_actions.ON_SITE, owner.id, code, ctx)
-    return McpApproved(result=shape(done, demo=False))
+    return McpApproved(result=shape(done, demo=False, quote=False))

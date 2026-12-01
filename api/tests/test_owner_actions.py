@@ -5,7 +5,7 @@ The spec's test: for every write action, the preview (`plan_*`) writes nothing a
 site's route runs."""
 
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
@@ -20,7 +20,10 @@ from app.models import (
     Departure,
     Enquiry,
     EnquiryMessage,
+    McpPendingAction,
     Package,
+    Payment,
+    Refund,
     Review,
     User,
     WaitlistEntry,
@@ -36,12 +39,15 @@ from app.models.enums import (
 )
 from app.schemas.coupons import CouponInput
 from app.schemas.leaders import LeaderInput
-from app.services import admin_coupons, owner_actions, pending_actions
+from app.services import admin_coupons, mcp_actions, owner_actions, pending_actions
 from app.services.account import request_cancellation
 from app.services.analytics import ist_today
+from app.services.booking import desk
 from app.services.catalog import admin_destinations, admin_leaders, admin_packages
-from app.services.owner_actions.common import dump
+from app.services.owner_actions import bookings
+from app.services.owner_actions.common import dump, rs, show
 from tests.razorpay_fake import FakeRazorpay
+from tests.test_addons import addon_ids, with_addons
 from tests.test_admin_enquiries import make_enquiry
 from tests.test_booking_orders import seeded
 from tests.test_booking_payments import booking_body, rzp
@@ -258,40 +264,153 @@ async def args_for(db: AsyncSession, w: World) -> dict[str, dict[str, Any]]:
     }
 
 
-# Previews that must succeed in this world (the rest may refuse; none may write).
-SUCCEED = {
-    "manageBooking.releaseHold",
-    "manageWaitlist.removeEntry",
-    "manageWaitlist.offerSeats",
-    "manageBooking.markPaid",
-    "manageBooking.move",
-    "manageBooking.resolveCancellation",
-    "counterBooking.create",
-    "manageEnquiry.setStatus",
-    "manageEnquiry.setFollowUp",
-    "manageEnquiry.addNote",
-    "manageEnquiry.reply",
-    "manageEnquiry.resendReply",
-    "manageCoupon.create",
-    "manageCoupon.update",
-    "manageCoupon.setActive",
-    "manageCoupon.delete",
-    "managePackage.create",
-    "managePackage.update",
-    "managePackage.setStatus",
-    "managePackage.duplicate",
-    "managePackage.addDeparture",
-    "managePackage.delete",
-    "manageDestination.create",
-    "manageDestination.update",
-    "manageDestination.delete",
-    "manageLeader.create",
-    "manageLeader.update",
-    "manageLeader.setActive",
-    "manageLeader.delete",
-    "manageReview.publish",
-    "manageReview.hide",
-}
+IDS = {"id", "ref", "entryId", "enquiryId", "departureId", "messageId", "addonId"}
+GUARDS = {"expectedNetPaise", "expectedTotalPaise"}  # re-checks, not effects
+
+
+async def full_world(db: AsyncSession, db_client: AsyncClient, w: World) -> dict[str, str]:
+    """Review v4 M4: bookings on which the other previews get past their first check: a payment
+    link, a deposit, an add-on, a refund to send and one to record. Made the owner's own way
+    (approved counter bookings); the refunds by setting the rows a cancellation leaves."""
+    await with_addons(db, w.package_id)
+    transfer = (await addon_ids(db, w.package_id))["Airport transfers"]
+    refs: dict[str, str] = {}
+    settles = {
+        "link": {"settle": "link", "linkPay": "deposit"},
+        "deposit": {"settle": "deposit", "method": "cash"},
+        "addon": {"settle": "paid", "method": "cash", "addons": [{"addonId": transfer}]},
+        "owed": {"settle": "paid", "method": "cash"},
+    }
+    for n, (name, settle) in enumerate(settles.items()):
+        enquiry = await make_enquiry(
+            db, ref=f"TS-W1000{n}", email=f"m{n}@example.test", phone=f"981100000{n}"
+        )
+        await db.commit()
+        args = {
+            "enquiryId": enquiry.id,
+            "departureId": w.later,
+            "travellers": [{"name": "Kabir Sen", "age": 40, "occupancy": "single"}],
+            "channel": "enquiry",
+            **settle,
+        }
+        out = await preview(db, w, "counterBooking.create", args)
+        code = out["approvalUrl"].rsplit("/", 1)[1]
+        on_site = owner_actions.ON_SITE
+        done = await pending_actions.approve(db, on_site, w.owner_id, code, ctx_of(w))
+        refs[name] = done["ref"]
+    owed = refs["owed"]
+    row = (await db.execute(select(Booking).where(Booking.ref == owed))).scalar_one()
+    payment = (await db.execute(select(Payment).where(Payment.booking_id == row.id))).scalar_one()
+    row.status = BookingStatus.CANCELLED  # cancelled with the money still held: all owed back
+    db.add(
+        Refund(
+            booking_id=row.id,
+            payment_id=payment.id,
+            amount_paise=500_00,
+            reason="owner",
+            by_hand=True,
+        )
+    )
+    entry = await db.get(WaitlistEntry, w.entry_id)
+    assert entry is not None
+    entry.state = WaitlistState.WAITING  # seats freed above were offered down the list
+    await db.commit()
+    w.sender.sent.clear()
+    w.rzp.requests.clear()
+    return refs
+
+
+async def full_args(db: AsyncSession, db_client: AsyncClient, w: World) -> dict[str, Any]:
+    """`args_for`, with the nine previews that used to refuse at once given a booking each."""
+    every = await args_for(db, w)
+    refs = await full_world(db, db_client, w)
+    dep = await desk.get_booking(db, refs["deposit"])
+    addon = await desk.get_booking(db, refs["addon"])
+    await db.rollback()
+    assert dep.balance is not None
+    due = dep.balance.due_on + dt.timedelta(days=1)
+    every |= {
+        "manageBooking.extendBalanceDue": {"ref": refs["deposit"], "dueOn": due.isoformat()},
+        "manageBooking.checkPaymentLink": {"ref": refs["link"]},
+        "manageBooking.cancelPaymentLink": {"ref": refs["link"]},
+        "manageBooking.emailPaymentLink": {"ref": refs["link"]},
+        "manageBooking.emailDetailsLink": {"ref": refs["addon"]},
+        "manageBooking.markBalancePaid": {"ref": refs["deposit"], "reference": "UTR 4021998877"},
+        "manageBooking.refund": {"ref": refs["owed"], "note": "Trip called off"},
+        "manageBooking.recordRefund": {"ref": refs["owed"], "note": "Cash at the office"},
+        "manageBooking.removeAddon": {
+            "ref": refs["addon"],
+            "addonId": addon.addons[0].id,
+            "note": "Not needed",
+        },
+    }
+    return every
+
+
+def _leaves(value: Any, path: tuple[Any, ...] = ()) -> list[tuple[tuple[Any, ...], Any]]:
+    if isinstance(value, dict):
+        return [x for k, v in value.items() for x in _leaves(v, (*path, k))]
+    if isinstance(value, list):
+        return [x for i, v in enumerate(value) for x in _leaves(v, (*path, i))]
+    return [(path, value)]
+
+
+def _at(value: Any, path: tuple[Any, ...]) -> Any:
+    for p in path:
+        try:
+            value = value[p]
+        except (KeyError, IndexError, TypeError):
+            return object()  # missing: never equal
+    return value
+
+
+def not_in_summary(plan: pending_actions.Plan) -> list[str]:
+    """Review v4 H1: every value the run gets (`plan.args`) that the change sets is in the
+    summary, in full. Ids name the target (the summary names it in words); an update's
+    unchanged fields are skipped (they equal what the plan read)."""
+    shown = " ".join(plan.summary.split()).lower()
+    missing = []
+    for path, value in _leaves(plan.args):
+        if path[0] in IDS | GUARDS or value in (None, ""):
+            continue
+        if path[0] == "input" and _at(plan.facts, path[1:]) == value:
+            continue
+        key = next(p for p in reversed(path) if isinstance(p, str))
+        want = key if isinstance(value, bool) else show(key, value).strip('"')
+        if " ".join(want.split()).lower() not in shown:
+            missing.append(f"{'.'.join(map(str, path))}={want[:40]}")
+    return missing
+
+
+async def test_every_plan_writes_nothing_and_sends_nothing(
+    db: AsyncSession, db_app: FastAPI, db_client: AsyncClient, rzp: FakeRazorpay
+) -> None:
+    """Every one of the 40 previews gets past its checks in this world (review v4 M4), writes
+    nothing, sends nothing, and its summary shows everything its run would do (H1)."""
+    w = await make_world(db, db_app, db_client, rzp)
+    every = await full_args(db, db_client, w)
+    assert set(every) == set(owner_actions.ACTIONS)  # every write action is covered
+    owner = (await db.execute(select(User).where(User.id == w.owner_id))).scalar_one()
+    before = await snapshot(db)
+    refused, hidden = {}, {}
+    for key, args in every.items():
+        try:
+            out = await preview(db, w, key, args)
+        except ApiError as exc:
+            refused[key] = f"{exc.message} {exc.field_errors}"
+        else:
+            assert ("approvalUrl" in out) == (key in owner_actions.ON_SITE), key
+            assert ("confirmCode" in out) == (key not in owner_actions.ON_SITE), key
+            plan = await owner_actions.ACTIONS[key].plan(db, owner, args, ctx_of(w))
+            await db.rollback()
+            assert plan.summary == out["summary"], key
+            if missing := not_in_summary(plan):
+                hidden[key] = missing
+        assert await snapshot(db) == before, f"{key} wrote"
+        assert w.sender.sent == [], f"{key} sent an email"
+        assert w.rzp.requests == [], f"{key} called Razorpay"
+    assert refused == {}
+    assert hidden == {}
 
 
 async def snapshot(db: AsyncSession) -> dict[str, str]:
@@ -325,29 +444,6 @@ async def preview(db: AsyncSession, w: World, key: str, args: dict[str, Any]) ->
         client_id="test-client",
         approval=key in owner_actions.ON_SITE,
     )
-
-
-async def test_every_plan_writes_nothing_and_sends_nothing(
-    db: AsyncSession, db_app: FastAPI, db_client: AsyncClient, rzp: FakeRazorpay
-) -> None:
-    w = await make_world(db, db_app, db_client, rzp)
-    every = await args_for(db, w)
-    assert set(every) == set(owner_actions.ACTIONS)  # every write action is covered
-    before = await snapshot(db)
-    done, refused = set(), {}
-    for key, args in every.items():
-        try:
-            out = await preview(db, w, key, args)
-        except ApiError as exc:
-            refused[key] = f"{exc.message} {exc.field_errors}"
-        else:
-            done.add(key)
-            assert ("approvalUrl" in out) == (key in owner_actions.ON_SITE), key
-            assert ("confirmCode" in out) == (key not in owner_actions.ON_SITE), key
-        assert await snapshot(db) == before, f"{key} wrote"
-        assert w.sender.sent == [], f"{key} sent an email"
-        assert w.rzp.requests == [], f"{key} called Razorpay"
-    assert SUCCEED <= done, {k: refused.get(k) for k in SUCCEED - done}
 
 
 async def confirm(db: AsyncSession, w: World, out: dict[str, Any]) -> dict[str, Any]:
@@ -415,7 +511,85 @@ async def test_update_merges_partial_input_and_says_what_changes(
     out = await preview(
         db, w, "manageCoupon.update", {"id": w.coupon_id, "input": {"amountPaise": 1500_00}}
     )
-    assert out["summary"] == 'Update coupon DIWALI: amountPaise: "100000" -> "150000".'
+    assert out["summary"] == "Update coupon DIWALI: amountPaise: Rs 1,000 -> Rs 1,500."  # v4 L1
     with pytest.raises(ApiError) as bad:
         await preview(db, w, "manageCoupon.update", {"id": w.coupon_id, "input": {"bogus": 1}})
     assert "bogus" in bad.value.message
+
+
+async def test_a_summary_shows_the_whole_text_and_every_price_it_changes(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    rzp: FakeRazorpay,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review v4 H1: an email body is never cut, a repriced departure lists old -> new, and a
+    change too long to show whole is refused, not shortened."""
+    w = await make_world(db, db_app, db_client, rzp)
+    body = ("Thanks for asking about Goa. " * 60) + "To hold your seats pay to UPI HIDDEN-TAIL."
+    args = {"id": w.enquiry_id, "subject": "Your Goa trip", "body": body}
+    out = await preview(db, w, "manageEnquiry.reply", args)
+    assert out["summary"].endswith('Message: "' + body.strip() + '"')
+    pkg = dump(await admin_packages.get_package(db, w.package_id))
+    await db.rollback()
+    first = pkg["departures"][0]
+    old = first["priceDoublePaise"]
+    first["priceDoublePaise"] = 100
+    summary = "Four slow days on North Goa's quieter beaches, with a local guide."
+    change = {"departures": pkg["departures"], "summary": summary}
+    out = await preview(db, w, "managePackage.update", {"id": w.package_id, "input": change})
+    when = show("date", first["date"])
+    assert f"departures {when} priceDoublePaise: {rs(old)} -> Rs 1" in out["summary"]
+    monkeypatch.setattr(pending_actions, "SUMMARY_MAX", len(out["summary"]) - 1)
+    with pytest.raises(ApiError) as long:
+        await preview(db, w, "managePackage.update", {"id": w.package_id, "input": change})
+    assert long.value.message == pending_actions.TOO_LONG
+
+
+async def test_a_free_counter_booking_is_refused_at_preview(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    rzp: FakeRazorpay,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review v4 L2: Rs 0 can never be approved (the site refuses it too), so say so at once."""
+    w = await make_world(db, db_app, db_client, rzp)
+    args = (await args_for(db, w))["counterBooking.create"]
+    real = bookings.counter.counter_quote
+
+    async def free(*a: Any, **k: Any) -> Any:
+        return (await real(*a, **k)).model_copy(update={"total_paise": 0})
+
+    monkeypatch.setattr(bookings.counter, "counter_quote", free)
+    with pytest.raises(ApiError) as refused:
+        await preview(db, w, "counterBooking.create", args)
+    assert refused.value.message == bookings.FREE_COUNTER
+
+
+async def test_an_unexpected_failure_is_recorded_never_done(
+    db: AsyncSession,
+    db_app: FastAPI,
+    db_client: AsyncClient,
+    rzp: FakeRazorpay,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review v4 M3: a crash inside the run (not an ApiError) leaves the row refused with a
+    reason, so the approval page and the audit list never say "done"."""
+    w = await make_world(db, db_app, db_client, rzp)
+    out = await preview(db, w, "manageBooking.markPaid", {"ref": w.pending})
+    code = out["approvalUrl"].rsplit("/", 1)[1]
+    act = owner_actions.ON_SITE["manageBooking.markPaid"]
+
+    async def boom(*_: Any) -> dict[str, Any]:
+        raise RuntimeError("network down")
+
+    monkeypatch.setitem(owner_actions.ON_SITE, "manageBooking.markPaid", replace(act, run=boom))
+    with pytest.raises(RuntimeError):
+        await pending_actions.approve(db, owner_actions.ON_SITE, w.owner_id, code, ctx_of(w))
+    row = (await db.execute(select(McpPendingAction))).scalars().all()[-1]
+    assert row.result == {"error": pending_actions.UNEXPECTED}
+    assert mcp_actions.state_of(row, dt.datetime.now(dt.UTC)) == "refused"
+    row.result = None  # a claim with no outcome recorded at all
+    assert mcp_actions.state_of(row, dt.datetime.now(dt.UTC)) == "unknown"

@@ -7,7 +7,7 @@ from pydantic import Field
 
 from app.schemas import ApiModel
 
-ApprovalState = Literal["pending", "expired", "done", "refused"]
+ApprovalState = Literal["pending", "expired", "done", "needs attention", "refused", "unknown"]
 
 
 class McpActionRow(ApiModel):
@@ -19,14 +19,17 @@ class McpActionRow(ApiModel):
     tool: str = Field(description="`<tool>.<action>`, e.g. `manageBooking.refund`")
     summary: str
     state: str = Field(
-        description="awaiting confirm | awaiting approval on the site | done | refused | expired"
+        description="awaiting confirm | awaiting approval on the site | done | needs attention | "
+        "refused | unknown | expired"
     )
     done_at: dt.datetime | None
-    error: str | None
+    error: str | None = Field(description="Why it was refused, or what needs attention")
 
 
 class McpActionList(ApiModel):
-    actions: list[McpActionRow] = Field(description="Newest first, at most 50")
+    actions: list[McpActionRow] = Field(
+        description="Newest first, at most 50; the demo login sees only the demo logins' own"
+    )
 
 
 class McpApproval(ApiModel):
@@ -40,6 +43,11 @@ class McpApproval(ApiModel):
     state: ApprovalState
     demo: bool = Field(description="The demo login: Approve is refused")
     error: str | None = Field(description="Why it was refused, once it ran and failed")
+    message: str | None = Field(default=None, description="Once done: what happened, in a sentence")
+    warning: str | None = Field(
+        default=None,
+        description="Once done: what did not go through (e.g. a refund Razorpay refused)",
+    )
 
 
 class McpApproved(ApiModel):

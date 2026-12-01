@@ -7062,7 +7062,7 @@ export interface components {
         McpActionList: {
             /**
              * Actions
-             * @description Newest first, at most 50
+             * @description Newest first, at most 50; the demo login sees only the demo logins' own
              */
             actions: components["schemas"]["McpActionRow"][];
         };
@@ -7085,7 +7085,10 @@ export interface components {
             by: string;
             /** Doneat */
             doneAt: string | null;
-            /** Error */
+            /**
+             * Error
+             * @description Why it was refused, or what needs attention
+             */
             error: string | null;
             /** Id */
             id: string;
@@ -7093,7 +7096,7 @@ export interface components {
             role: string;
             /**
              * State
-             * @description awaiting confirm | awaiting approval on the site | done | refused | expired
+             * @description awaiting confirm | awaiting approval on the site | done | needs attention | refused | unknown | expired
              */
             state: string;
             /** Summary */
@@ -7132,14 +7135,24 @@ export interface components {
              */
             expiresAt: string;
             /**
+             * Message
+             * @description Once done: what happened, in a sentence
+             */
+            message?: string | null;
+            /**
              * State
              * @enum {string}
              */
-            state: "pending" | "expired" | "done" | "refused";
+            state: "pending" | "expired" | "done" | "needs attention" | "refused" | "unknown";
             /** Summary */
             summary: string;
             /** Tool */
             tool: string;
+            /**
+             * Warning
+             * @description Once done: what did not go through (e.g. a refund Razorpay refused)
+             */
+            warning?: string | null;
         };
         /** McpApproved */
         McpApproved: {

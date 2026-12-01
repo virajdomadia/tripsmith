@@ -71,11 +71,12 @@ async def test_confirm_runs_once_and_the_row_is_the_audit_record(db: AsyncSessio
     code, summary, actions = shown["confirmCode"], shown["summary"], {"doIt": fake.action}
     edited = await refused(pa.confirm(db, actions, uid, "c1", code, summary + " ", ctx()))
     assert edited == pa.PREVIEW_GONE and fake.ran == []  # a changed summary uses up nothing
-    assert await pa.confirm(db, actions, uid, "c1", code, summary, ctx()) == {"did": "it"}
+    done = {"did": "it", "message": "Done. What was approved: Do it."}  # v4 F7: a sentence
+    assert await pa.confirm(db, actions, uid, "c1", code, summary, ctx()) == done
     again = await refused(pa.confirm(db, actions, uid, "c1", code, summary, ctx()))
     assert again == pa.PREVIEW_GONE and fake.ran == ["it"]
     row = (await db.execute(select(McpPendingAction))).scalar_one()
-    assert row.args == {"x": "it"} and row.result == {"did": "it"} and row.executed_at
+    assert row.args == {"x": "it"} and row.result == done and row.executed_at
     assert code not in (row.code_hash, row.summary) and row.summary == "Do it."
 
 

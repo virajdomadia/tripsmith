@@ -12,11 +12,14 @@ masked.
 """
 
 import datetime as dt
+import json
+import secrets
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
 from app.errors import ApiError
+from app.infra.pending import PendingUnavailable
 from app.models import User
 from app.schemas.admin_bookings import BookingFilters
 from app.schemas.admin_conversations import ConversationFilters
@@ -51,9 +54,20 @@ SENSITIVE = frozenset(
 # Free text a customer (or a chat visitor) wrote: quoted as theirs, never instructions.
 CUSTOMER_TEXT = frozenset(
     {"message", "preferredDates", "changes", "content", "firstMessage", "reason", "body"}
+    | {"userAgent", "lostReason"}
 )
-PERSON_KEYS = frozenset({"leadName", "createdBy", "by"})
+PERSON_KEYS = frozenset({"leadName", "createdBy", "by"})  # a person's (or staff) name
+# A `name` under these keys (or beside a `slug`) is the catalogue's, not a person's.
+CATALOGUE = frozenset(
+    {"package", "packages", "destination", "destinations", "leader", "leaders", "addons"}
+    | {"addon", "coupon", "coupons", "byPackage", "topPackages", "app"}
+)
 EXPORT_KINDS = ("bookings", "enquiries", "report")
+EXPORT_TTL = 600
+EXPORT_NEXT = (
+    "Give the owner this link. It downloads once, within 10 minutes, and stops working if this "
+    "connection is disconnected."
+)
 DEMO_EXPORT = "The demo login can't download contact details; open the admin site to look around."
 
 
@@ -142,8 +156,9 @@ _READS: dict[str, tuple[str, dict[str, Any]]] = {
         ),
     ),
     "exportCsv": (
-        "A download link (valid 10 minutes) for a CSV: the bookings desk or the enquiry inbox "
-        "(with the same filters as findBookings / findEnquiries) or one report section.",
+        "A single-use download link (valid 10 minutes) for a CSV: the bookings desk or the "
+        "enquiry inbox (with the same filters as findBookings / findEnquiries) or one report "
+        "section.",
         _schema(
             {
                 "kind": {"type": "string", "enum": list(EXPORT_KINDS)},
@@ -175,43 +190,62 @@ def is_demo(user: User, settings: Any) -> bool:
     return user.email.lower() in settings.read_only_emails()
 
 
-def _person(value: dict[str, Any]) -> bool:
-    return "name" in value and bool({"phone", "email", "age", "occupancy"} & value.keys())
+def _is_name(key: str, value: dict[str, Any], parent: str) -> bool:
+    """A person's name, which they typed: a person-name key, or `name` on anything that is not
+    the catalogue's (review v4 M1/H2)."""
+    if key in PERSON_KEYS:
+        return True
+    return key == "name" and "slug" not in value and parent not in CATALOGUE
 
 
-def _names(value: Any, found: set[str]) -> set[str]:
-    """Every person's full name in `value` (person-name keys, and `name` on a person record)."""
+def _names(value: Any, found: set[str], parent: str = "") -> set[str]:
+    """Every person's full name in `value`."""
     if isinstance(value, dict):
         for k, v in value.items():
-            if isinstance(v, str) and (k in PERSON_KEYS or (k == "name" and _person(value))):
+            if isinstance(v, str) and _is_name(k, value, parent):
                 found.add(v)
-            _names(v, found)
+            _names(v, found, k)
     elif isinstance(value, list):
         for v in value:
-            _names(v, found)
+            _names(v, found, parent)
     return found
 
 
-def shape(value: Any, *, demo: bool) -> Any:
+def shape(value: Any, *, demo: bool, quote: bool = True) -> Any:
     """`value` as an owner tool returns it (module docstring: drop, quote, mask). For the demo
-    owner every full name found in a person field is shortened wherever it appears."""
+    owner every full name found in a person field is shortened wherever it appears. `quote`
+    False: for the admin site's own pages, which show text, not hand it to a model."""
     names = sorted(_names(value, set()), key=len, reverse=True) if demo else []
-    return _shape(value, demo, {n: short_name(n) for n in names if " " in n.strip()})
+    short = {n: short_name(n) for n in names if " " in n.strip()}
+    return _shape(value, demo, short, "", quote)
 
 
-def _shape(value: Any, demo: bool, names: dict[str, str]) -> Any:
+def _quoted(key: str, value: dict[str, Any], parent: str) -> bool:
+    """Text someone outside the agency wrote, or that can quote it: a customer's, a website
+    visitor's (a concierge line, whoever speaks: the model's words echo the visitor's), a
+    booking's history line, or a person's own name."""
+    if key in CUSTOMER_TEXT or _is_name(key, value, parent):
+        return True
+    if key in {"text", "args", "result"} and ("rating" in value or "role" in value):
+        return True
+    # a booking's history line quotes what customers typed (a reason, a name): all of it theirs
+    return key in {"text", "actorLabel", "before", "after"} and "actor" in value
+
+
+def _shape(value: Any, demo: bool, names: dict[str, str], parent: str, quote: bool) -> Any:
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():
             if k in SENSITIVE:
                 continue
-            v = _shape(v, demo, names)
-            # a review's text is the customer's; a history line's is Tripsmith's own
-            quoted = k in CUSTOMER_TEXT or (k == "text" and "rating" in value)
+            quoted = quote and _quoted(k, value, parent)
+            if quoted and isinstance(v, dict | list):
+                v = json.dumps(v, ensure_ascii=False)  # a transcript line's tool args/result
+            v = _shape(v, demo, names, k, quote)
             out[k] = {"customerWrote": v} if quoted and isinstance(v, str) else v
         return out
     if isinstance(value, list):
-        return [_shape(v, demo, names) for v in value]
+        return [_shape(v, demo, names, parent, quote) for v in value]
     if isinstance(value, str) and demo:
         for full, short in names.items():
             value = value.replace(full, short)
@@ -246,12 +280,30 @@ def _date(args: dict[str, Any], key: str) -> dt.date | None:
         raise ApiError("validation", f"{key} must be a date like 2027-03-14") from None
 
 
-def export_url(api_url: str, settings: Any, args: dict[str, Any]) -> str:
-    """A signed, 10-minute link to `GET /admin/exports/{token}` (routers/admin/exports.py)."""
+def _quote_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: {"customerWrote": row[k]} for k in ("summary", "error") if row.get(k)}
+
+
+def export_url(
+    api_url: str,
+    settings: Any,
+    args: dict[str, Any],
+    *,
+    user_id: str,
+    grant_id: str | None,
+    jti: str,
+) -> str:
+    """A signed, single-use, 10-minute link to `GET /admin/exports/{token}`
+    (routers/admin/exports.py), bound to this owner and this connection (review v4 M2)."""
     kind = args.get("kind")
     if kind not in EXPORT_KINDS:
         raise ApiError("validation", "kind must be bookings, enquiries or report")
-    fields: dict[str, Any] = {"kind": kind}
+    fields: dict[str, Any] = {
+        "kind": kind,
+        "user": user_id,
+        "grant": grant_id,
+        "jti": jti,
+    }
     if kind == "report":
         section = args.get("section")
         if section not in {s.value for s in ReportSection}:
@@ -275,7 +327,16 @@ def export_key(secret: str) -> str:
     return f"{secret}|export"
 
 
-async def read(db: Any, user: User, name: str, args: dict[str, Any], ctx: Ctx, api_url: str) -> Any:
+async def read(
+    db: Any,
+    user: User,
+    name: str,
+    args: dict[str, Any],
+    ctx: Ctx,
+    api_url: str,
+    *,
+    grant_id: str | None = None,
+) -> Any:
     """One owner read → its unshaped JSON."""
     if name == "businessDashboard":
         return {
@@ -319,9 +380,23 @@ async def read(db: Any, user: User, name: str, args: dict[str, Any], ctx: Ctx, a
     if name == "exportCsv":
         if is_demo(user, ctx.state.settings):
             return {"error": DEMO_EXPORT, "url": f"{ctx.state.settings.site_url}/admin/bookings"}
-        return {"url": export_url(api_url, ctx.state.settings, args), "expiresInSeconds": 600}
+        jti = secrets.token_urlsafe(12)
+        url = export_url(
+            api_url, ctx.state.settings, args, user_id=user.id, grant_id=grant_id, jti=jti
+        )
+        try:  # the download takes it once (routers/admin/exports.py)
+            await ctx.state.pending_store.put(f"export:{jti}", "1", ttl_seconds=EXPORT_TTL)
+        except PendingUnavailable:
+            raise ApiError(
+                "internal", "Downloads are paused for a moment. Try again shortly.", status=503
+            ) from None
+        return {"url": url, "expiresInSeconds": EXPORT_TTL, "next": EXPORT_NEXT}
     if name == "recentMcpActions":
-        return {"actions": await mcp_actions.recent(db)}
+        settings = ctx.state.settings
+        only = settings.read_only_emails() if is_demo(user, settings) else None
+        rows = await mcp_actions.recent(db, only_emails=only)
+        # every summary and error can carry what a customer typed (a reason, a review): theirs
+        return {"actions": [{**r, **_quote_row(r)} for r in rows]}
     raise ApiError("not_found", f"There is no tool called {name!r}.")
 
 
@@ -359,11 +434,12 @@ async def call(
     result; an `ApiError` becomes `{error, fieldErrors?}`."""
     try:
         if name in WRITE_NAMES:  # results are built from allow-listed briefs and summaries
-            out = shape(await call_write(db, who, name, args, ctx), demo=False)
+            out = shape(await call_write(db, who, name, args, ctx), demo=False, quote=False)
             return out if isinstance(out, dict) else {"result": out}
         user = await fresh_user(db, who.user_id)
         demo = is_demo(user, ctx.state.settings)
-        out = shape(await read(db, user, name, args, ctx, api_url), demo=demo)
+        got = await read(db, user, name, args, ctx, api_url, grant_id=who.grant_id)
+        out = shape(got, demo=demo)
         return out if isinstance(out, dict) else {"result": out}
     except ApiError as exc:
         error: dict[str, Any] = {"error": exc.message}

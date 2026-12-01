@@ -2,23 +2,29 @@
 
 import { Check } from 'lucide-react';
 import Link from 'next/link';
-import { useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
 import { ApiRequestError } from '@/lib/api-errors';
 import { adminRequest } from '@/lib/admin/client';
-import { inr } from '@/lib/format';
 
-type Result = { ref?: string; status?: string; paidPaise?: number; totalPaise?: number };
+type Result = { ref?: string; message?: string; warning?: string };
 
 /**
  * MCP 4.3: the one button that lets an assistant's money action happen. The api re-checks
  * everything (same owner, unexpired, unused, the booking unchanged since the preview) and runs
- * it once; this only shows what came back. The demo login sees the button disabled.
+ * it once; this only shows what came back, in the api's own sentence. A refund that did not go
+ * out is shown as needing attention, never as plain done (review v4 F2/F3). Any refusal uses the
+ * link up, so the button goes away with the next step (F4). The demo login sees it disabled.
  */
 export function ApproveAction({ code, demo }: { code: string; demo: boolean }) {
   const [pending, start] = useTransition();
   const [done, setDone] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const outcome = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (done || error) outcome.current?.focus(); // keyboard and screen-reader users land on it
+  }, [done, error]);
 
   function approve() {
     setError(null);
@@ -37,17 +43,42 @@ export function ApproveAction({ code, demo }: { code: string; demo: boolean }) {
 
   if (done) {
     return (
-      <div role="status" className="grid gap-2 rounded-card border border-line bg-bg2 p-4">
-        <p className="font-bold text-ok">Approved and done.</p>
+      <div
+        ref={outcome}
+        tabIndex={-1}
+        role="status"
+        className="grid gap-2 rounded-card border border-line bg-bg2 p-4 outline-none"
+      >
+        <p className={`font-bold ${done.warning ? 'text-warn' : 'text-ok'}`}>
+          {done.warning ? 'Approved, but something did not go through.' : 'Approved and done.'}
+        </p>
+        {done.message && <p className="text-sm text-ink2">{done.message}</p>}
+        {done.warning && <p className="text-sm font-semibold text-bad">{done.warning}</p>}
         {done.ref && (
-          <p className="text-sm text-ink2">
-            Booking {done.ref} is now {done.status?.replace('_', ' ')}
-            {done.paidPaise !== undefined && done.totalPaise !== undefined
-              ? `, ${inr(done.paidPaise)} paid of ${inr(done.totalPaise)}`
-              : ''}
-            . <Link href={`/admin/bookings/${done.ref}`}>Open the booking</Link>
-          </p>
+          <Link href={`/admin/bookings/${done.ref}`} className="text-sm font-semibold underline">
+            Open booking {done.ref}
+          </Link>
         )}
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div
+        ref={outcome}
+        tabIndex={-1}
+        role="alert"
+        className="grid gap-2 rounded-card border border-line bg-bg2 p-4 outline-none"
+      >
+        <p className="font-bold text-bad">This change was not made.</p>
+        <p className="text-sm text-ink2">{error}</p>
+        <p className="text-sm text-ink2">
+          This link is now used up. Ask the assistant for a new preview, and check it here again.
+        </p>
+        <Link href="/admin/connected-apps" className="text-sm font-semibold underline">
+          Open Connected apps
+        </Link>
       </div>
     );
   }
@@ -62,17 +93,12 @@ export function ApproveAction({ code, demo }: { code: string; demo: boolean }) {
       <div className="flex flex-wrap items-center gap-3">
         <Button onClick={approve} disabled={pending || demo} aria-describedby="approval-summary">
           <Check className="size-4" aria-hidden />
-          {pending ? 'Approving…' : 'Approve'}
+          {pending ? 'Approving, this can take a few seconds...' : 'Approve'}
         </Button>
         <Link href="/admin/connected-apps" className="text-sm font-semibold">
           Not now
         </Link>
       </div>
-      {error && (
-        <p role="alert" className="text-sm font-semibold text-bad">
-          {error}
-        </p>
-      )}
     </div>
   );
 }

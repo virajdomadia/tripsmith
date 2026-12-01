@@ -115,13 +115,16 @@ def test_the_demo_switch_defaults_on_in_production(
 
 def test_a_live_razorpay_key_is_refused_while_the_demo_switch_is_on() -> None:
     live = make_settings(
-        razorpay_key_id="rzp_live_Abc123", razorpay_key_secret="s", public_demo_owner=True
+        razorpay_key_id="rzp_live_Abc123Def456Gh", razorpay_key_secret="s", public_demo_owner=True
     )
     assert build_razorpay(live) is None
-    test_key = live.model_copy(update={"razorpay_key_id": "rzp_test_Abc123"})
+    test_key = live.model_copy(update={"razorpay_key_id": "rzp_test_Abc123Def456Gh"})
     assert build_razorpay(test_key) is not None
     private = live.model_copy(update={"public_demo_owner": False})
     assert build_razorpay(private) is not None
+    # review v4: a placeholder key never reaches api.razorpay.com
+    for fake in ("rzp_test_fake", "fake-key", "rzp_test_xxxxx"):
+        assert build_razorpay(test_key.model_copy(update={"razorpay_key_id": fake})) is None
 
 
 # --- SA-4 / SB-4 (routes) -----------------------------------------------------------------------

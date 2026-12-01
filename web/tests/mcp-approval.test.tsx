@@ -21,7 +21,12 @@ describe('ApproveAction', () => {
   it('posts once to the approval route and shows the booking it changed', async () => {
     fetchMock.mockResolvedValue(
       json(200, {
-        result: { ref: 'TB-AB12CD', status: 'confirmed', paidPaise: 2000000, totalPaise: 2000000 },
+        result: {
+          ref: 'TB-AB12CD',
+          status: 'confirmed',
+          message:
+            'Booking TB-AB12CD is now confirmed. Total Rs 20,000; paid Rs 20,000 after refunds.',
+        },
       }),
     );
     render(<ApproveAction code="abc_123" demo={false} />);
@@ -31,9 +36,20 @@ describe('ApproveAction', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/api/admin/mcp-actions/approval/abc_123');
     expect(init.method).toBe('POST');
-    expect(screen.getByRole('link', { name: 'Open the booking' }).getAttribute('href')).toBe(
+    expect(screen.getByText(/now confirmed. Total Rs 20,000/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open booking TB-AB12CD' }).getAttribute('href')).toBe(
       '/admin/bookings/TB-AB12CD',
     );
+  });
+
+  it('never calls a refund Razorpay refused done (review v4 F2)', async () => {
+    const warning = 'Refund of Rs 24,798 not sent: Razorpay was down. Retry it from the booking.';
+    fetchMock.mockResolvedValue(json(200, { result: { ref: 'TB-AB12CD', message: 'x', warning } }));
+    render(<ApproveAction code="abc" demo={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /approve/i }));
+    expect(await screen.findByText('Approved, but something did not go through.')).toBeTruthy();
+    expect(screen.queryByText('Approved and done.')).toBeNull();
+    expect(screen.getByText(warning)).toBeTruthy();
   });
 
   it('shows the api refusal in words, inline', async () => {
@@ -49,6 +65,8 @@ describe('ApproveAction', () => {
     render(<ApproveAction code="abc" demo={false} />);
     fireEvent.click(screen.getByRole('button', { name: /approve/i }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/changed since the preview/);
+    expect(screen.queryByRole('button', { name: /approve/i })).toBeNull(); // v4 F4: no dead button
+    expect(screen.getByText(/Ask the assistant for a new preview/)).toBeTruthy();
   });
 
   it('is disabled for the demo login and says nothing will happen', () => {

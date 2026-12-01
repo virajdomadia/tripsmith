@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 from typing import Any
 
 import httpx
@@ -280,7 +281,16 @@ def verify_webhook_signature(secret: str, body: bytes, signature: str) -> bool:
     return hmac.compare_digest(expected.encode(), signature.encode())
 
 
+# A real key id: `rzp_test_` / `rzp_live_` + letters and digits (14 today; 10+ accepted).
+KEY_ID = re.compile(r"rzp_(test|live)_[A-Za-z0-9]{10,}")
+
+
 def build_razorpay(settings: Settings) -> Razorpay | None:
+    if settings.razorpay_key_id and not KEY_ID.fullmatch(settings.razorpay_key_id):
+        # Review v4: a placeholder key (local dev, a reviewer's copy) must not reach
+        # api.razorpay.com; payment actions answer "Razorpay isn't set up here" instead.
+        log.warning("RAZORPAY_KEY_ID is not a Razorpay key id: Razorpay is switched off.")
+        return None
     if settings.razorpay_key_id and settings.razorpay_key_secret:
         if settings.public_demo_owner and settings.razorpay_key_id.startswith("rzp_live_"):
             # SA-3: the owner login is public — it must never move real money. ERROR.

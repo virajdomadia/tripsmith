@@ -19,9 +19,8 @@ from app.schemas.admin_enquiries import (
     FollowUpInput,
 )
 from app.services import admin_enquiries, enquiry_reply
-from app.services.assistant_enquiry import plain_text
 from app.services.format import short_name
-from app.services.owner_actions.common import day, dump, need, parse
+from app.services.owner_actions.common import day, dump, need, parse, text
 from app.services.pending_actions import Action, Ctx, Plan
 
 
@@ -52,8 +51,8 @@ async def plan_status(db: AsyncSession, user: User, args: dict[str, Any], ctx: C
         labels = admin_enquiries.STATUS_LABELS
         msg = f"An enquiry can't move from {labels[old]} to {labels[payload.status]}"
         raise ApiError("conflict", msg)
-    lost = f' (lost: "{plain_text(payload.lost_reason, 200)}")' if payload.lost_reason else ""
-    summary = f"Mark {label} as {payload.status.value}{lost}; it is {old.value} now."
+    lost = f' (lost: "{text(payload.lost_reason)}")' if payload.lost_reason else ""
+    summary = f"Mark {label} as {payload.status.value}{lost} (currently {old.value})."
     stored = {"id": e["id"], "status": payload.status.value, "lostReason": payload.lost_reason}
     return Plan(summary, facts, stored)
 
@@ -90,7 +89,7 @@ async def run_follow_up(
 async def plan_note(db: AsyncSession, user: User, args: dict[str, Any], ctx: Ctx) -> Plan:
     e, label, facts = await _enquiry(db, args)
     payload = parse(EnquiryNoteInput, {"body": args.get("body")}, "the note")
-    summary = f'Add a private note to {label}: "{plain_text(payload.body, 500)}".'
+    summary = f'Add a private note to {label}: "{text(payload.body)}"'
     return Plan(summary, facts, {"id": e["id"], "body": payload.body})
 
 
@@ -107,8 +106,8 @@ async def plan_reply(db: AsyncSession, user: User, args: dict[str, Any], ctx: Ct
     )
     pdf = f" with the {payload.package_slug} itinerary PDF attached" if payload.package_slug else ""
     summary = (
-        f'Email a reply to {label}{pdf}. Subject: "{plain_text(payload.subject, 120)}". '
-        f'Message: "{plain_text(payload.body, 1500)}".'
+        f'Email a reply to {label}{pdf}. Subject: "{text(payload.subject)}". '
+        f'Message: "{text(payload.body)}"'
     )
     return Plan(summary, facts, {"id": e["id"], **dump(payload)})
 
@@ -132,7 +131,8 @@ async def plan_resend(db: AsyncSession, user: User, args: dict[str, Any], ctx: C
     if msg["sent"]:
         raise ApiError("conflict", "This reply was already sent", reason="sent")
     summary = (
-        f'Send again the failed reply to {label}, as written: "{plain_text(msg["subject"], 120)}".'
+        f'Send again the failed reply to {label}, as written. Subject: "{text(msg["subject"])}". '
+        f'Message: "{text(msg["body"])}"'
     )
     return Plan(summary, facts, {"id": e["id"], "messageId": mid})
 
