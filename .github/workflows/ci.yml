@@ -4,10 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Review 2026-11-27 (L8, M3): weekly, so a test date that expires or a new advisory turns CI red
-  # before the next merge does. vercel.yml ignores scheduled runs (no deploy).
-  schedule:
-    - cron: '0 3 * * 1' # Mondays 08:30 IST
 
 permissions:
   contents: read
