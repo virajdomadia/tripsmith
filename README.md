@@ -29,7 +29,7 @@ A real product, not a CRUD demo. It has a public catalog that is fast and indexa
         ┌─────────────────────────────────┐        Razorpay
         │  api — FastAPI (Python 3.12)    │ ◀────▶ orders · payments · links · refunds (httpx)
         │  routers → services → models    │ ◀────  POST /webhooks/razorpay (signed)
-        │                                 │        upkeep on demand; weekly keep-awake only
+        │                                 │        upkeep on demand; no scheduled jobs   
         └───┬─────────┬─────────┬─────────┘
             │         │         │
        PostgreSQL  Vercel    Gmail SMTP · Upstash
