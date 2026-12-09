@@ -109,7 +109,14 @@ const nextConfig: NextConfig = {
     // own headers. Matching both would send two Content-Security-Policy headers on one response,
     // which browsers enforce as the intersection: the api's `/docs` would lose its jsdelivr
     // allowance when reached through this origin.
-    return [{ source: '/((?!api/).*)', headers: securityHeaders }];
+    // `X-Robots-Tag` (2026-12-09): kept out of search on purpose, PDFs and images included — see
+    // app/robots.ts.
+    return [
+      {
+        source: '/((?!api/).*)',
+        headers: [...securityHeaders, { key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+    ];
   },
   async redirects() {
     // Swagger UI served through the rewrite below fetches `/openapi.json` from *this* origin,

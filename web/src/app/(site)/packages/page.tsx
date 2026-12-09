@@ -23,9 +23,13 @@ import { absolute } from '@/lib/seo/site-url';
 
 type Props = { searchParams: Promise<RawSearchParams> };
 
-/** Cached 60 s per distinct query (the api's own s-maxage); tagged so admin edits (F18) can purge it. */
+/** Cached a day per distinct query (2026-12-09: the Hobby CPU pause); tagged so admin edits (F18) can purge it. */
 const search = (query: SearchQuery) =>
-  api('/packages', { searchParams: toApiSearchParams(query), tags: ['packages'], revalidate: 60 });
+  api('/packages', {
+    searchParams: toApiSearchParams(query),
+    tags: ['packages'],
+    revalidate: 86400,
+  });
 
 export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
   const query = parseSearchQuery(await searchParams);

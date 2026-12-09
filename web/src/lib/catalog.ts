@@ -5,12 +5,12 @@ import { isPriced } from '@/lib/format';
 
 /**
  * Detail loaders shared by a page and its `opengraph-image` (F13), so both read the same tagged,
- * hourly-revalidated fetch (`package:<slug>` / `destination:<slug>` are purged by admin edits in
- * F18; the hour catches departures that have left). Draft, unknown and "no live trips" are all
+ * daily-revalidated fetch (`package:<slug>` / `destination:<slug>` are purged by admin edits in
+ * F18; the daily refresh catches departures that have left). Draft, unknown and "no live trips" are all
  * api 404s → the 404 page / a 404 image. Wrapped in React `cache()` so `generateMetadata` and the
  * page share one call per render (the api timeout's `signal` turns off Next's own fetch dedupe).
  */
-export const REVALIDATE_SECONDS = 60 * 60;
+export const REVALIDATE_SECONDS = 60 * 60 * 24;
 
 export const loadPackage = cache(async (slug: string) => {
   try {

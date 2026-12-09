@@ -8,12 +8,12 @@ import { breadcrumbJsonLd } from '@/lib/seo/breadcrumb-jsonld';
 import { absolute } from '@/lib/seo/site-url';
 
 /**
- * ISR, rebuilt at most hourly (no function time per visit). The fetch is cached for an hour and
+ * ISR, rebuilt at most daily (no function time per visit). The fetch is cached for a day and
  * tagged `destinations` so admin edits (F18) can purge it on demand.
  */
-export const revalidate = 3600;
+export const revalidate = 86400;
 
-const REVALIDATE_SECONDS = 60 * 60;
+const REVALIDATE_SECONDS = 60 * 60 * 24;
 
 const load = () => api('/destinations', { tags: ['destinations'], revalidate: REVALIDATE_SECONDS });
 

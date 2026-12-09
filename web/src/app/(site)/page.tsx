@@ -16,11 +16,11 @@ import { siteJsonLd } from '@/lib/seo/site-jsonld';
 import { siteCardOpenGraph } from '@/lib/seo/open-graph';
 import { absolute, SITE_URL } from '@/lib/seo/site-url';
 
-// ISR: served from Vercel's CDN, rebuilt at most hourly or when the api purges a tag — a visit
+// ISR: served from Vercel's CDN, rebuilt at most daily or when the api purges a tag — a visit
 // (or a monitor's ping) costs no function time. Vercel builds need the api (API_URL).
-export const revalidate = 3600;
+export const revalidate = 86400;
 
-const REVALIDATE_SECONDS = 60 * 60;
+const REVALIDATE_SECONDS = 60 * 60 * 24;
 
 export const metadata: Metadata = {
   title: { absolute: 'Tripsmith · Holidays across India, planned by people who’ve been' },

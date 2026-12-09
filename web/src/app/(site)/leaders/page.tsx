@@ -10,12 +10,12 @@ import { breadcrumbJsonLd } from '@/lib/seo/breadcrumb-jsonld';
 import { absolute } from '@/lib/seo/site-url';
 
 /**
- * `/leaders` (R41): everyone who leads our trips. ISR, rebuilt at most hourly (no function
- * time per visit); the fetch is cached for an hour and purged by the `leaders` tag.
+ * `/leaders` (R41): everyone who leads our trips. ISR, rebuilt at most daily (no function
+ * time per visit); the fetch is cached for a day and purged by the `leaders` tag.
  */
-export const revalidate = 3600;
+export const revalidate = 86400;
 
-const REVALIDATE_SECONDS = 60 * 60;
+const REVALIDATE_SECONDS = 60 * 60 * 24;
 
 // `packages` too: the upcoming-date counts move when a trip is published or a date changes.
 const load = () =>

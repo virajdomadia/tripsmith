@@ -125,7 +125,7 @@ async def recompute_all_starting_prices(db: AsyncSession, *, today: dt.date) -> 
     admin writes and booking events are the only other places `starting_price_paise` moves, so
     without this a package kept advertising the price of a departure that has already left — or
     "from ₹X" when nothing is left at all. Rewrites the packages whose price changed and returns
-    how many moved. No revalidation: the public pages refetch hourly.
+    how many moved. No revalidation: the public pages refetch daily.
 
     `updated_at` is pinned to itself: it is the owner's "last edited", not the calendar's.
 
