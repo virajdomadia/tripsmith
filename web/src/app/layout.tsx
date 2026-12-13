@@ -32,7 +32,7 @@ export const metadata: Metadata = {
   openGraph: OPEN_GRAPH,
   twitter: { card: 'summary_large_image' },
   // 2026-12-09: kept out of search on purpose (see app/robots.ts). A page's own `robots`
-  // replaces this one, and every page that sets one also says `index: false`.
+  // replaces this one, and every page that sets one also says `index: false, follow: false`.
   robots: { index: false, follow: false },
 };
 

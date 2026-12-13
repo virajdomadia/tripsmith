@@ -10,27 +10,11 @@ import type { MetadataRoute } from 'next';
  * the account was paused for 30 days. So every crawler is asked to stay out, there is no sitemap,
  * and the root layout plus `next.config.ts` send `noindex`.
  *
- * Link-preview bots are the exception. They fetch one page when someone shares the link, so the
- * card still shows on LinkedIn, WhatsApp, Slack and the rest. They read the cached page, not the
- * api.
+ * No exceptions, link-preview bots included (2026-12-13): a shared link shows no card. The
+ * per-package and per-destination share cards are gone too; each one woke the api.
  *
  * This is a request, not a lock: a bot that ignores it is the Vercel Firewall's job.
  */
-const LINK_PREVIEW_BOTS = [
-  'facebookexternalhit',
-  'LinkedInBot',
-  'Twitterbot',
-  'Slackbot-LinkExpanding',
-  'WhatsApp',
-  'TelegramBot',
-  'Discordbot',
-];
-
 export default function robots(): MetadataRoute.Robots {
-  return {
-    rules: [
-      { userAgent: LINK_PREVIEW_BOTS, allow: '/' },
-      { userAgent: '*', disallow: '/' },
-    ],
-  };
+  return { rules: { userAgent: '*', disallow: '/' } };
 }

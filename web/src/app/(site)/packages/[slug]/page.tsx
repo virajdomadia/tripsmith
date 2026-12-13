@@ -26,8 +26,7 @@ import { Section } from '@/components/site/package/Section';
 import { SectionNav } from '@/components/site/package/SectionNav';
 import { ViewBeacon } from '@/components/site/package/ViewBeacon';
 import { WhatsAppPageMessage } from '@/components/site/whatsapp/WhatsAppContext';
-import { api } from '@/lib/api';
-import { loadPackage, REVALIDATE_SECONDS } from '@/lib/catalog';
+import { loadPackage } from '@/lib/catalog';
 import { shownPrice } from '@/lib/deal';
 import { whatsappInterest } from '@/lib/business';
 import { duration, inr, isPriced } from '@/lib/format';
@@ -37,33 +36,17 @@ import { faqJsonLd, packageJsonLd } from '@/lib/seo/package-jsonld';
 import { pageOpenGraph } from '@/lib/seo/open-graph';
 import { absolute } from '@/lib/seo/site-url';
 import { proofLine } from '@/lib/urgency';
-import { getRules, hasRules } from '@/lib/meta';
+import { getRules } from '@/lib/meta';
 
 type Params = { slug: string };
 
 /**
- * Prerender every live package at build; new slugs render on first request. CI builds with no
- * api reachable, so an unreachable api means "prerender nothing" rather than a failed build.
+ * Nothing is prerendered at build (2026-12-13): each build-time fetch woke the live api from cold
+ * on the deploy runner. Every page renders on its first visit, then ISR keeps it for a day (admin
+ * edits purge its tag straight away).
  */
 export async function generateStaticParams(): Promise<Params[]> {
-  try {
-    // V8 deploy race: a build against an api from before V8 has no booking rules to render the
-    // price box with; prerender nothing and let each page render once the new api is live.
-    if (!(await hasRules())) {
-      console.warn('generateStaticParams: /meta has no rules yet, prerendering no packages');
-      return [];
-    }
-    const { items } = await api('/packages', {
-      tags: ['packages'],
-      revalidate: REVALIDATE_SECONDS,
-    });
-    return items.map((p) => ({ slug: p.slug }));
-  } catch (err) {
-    console.warn(
-      `generateStaticParams: api unreachable, prerendering no packages (${String(err)})`,
-    );
-    return [];
-  }
+  return [];
 }
 
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
@@ -76,7 +59,6 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
     title,
     description: p.summary,
     alternates: { canonical: absolute(`/packages/${p.slug}`) },
-    // The image is the generated card from ./opengraph-image.tsx (F13), added by Next.
     openGraph: pageOpenGraph({
       title: p.name,
       description: p.summary,

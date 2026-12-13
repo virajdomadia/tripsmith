@@ -16,18 +16,9 @@ async function rules(): Promise<Rule[]> {
 }
 
 describe('robots', () => {
-  it('closes the whole site to every crawler', async () => {
-    const all = (await rules()).find((r) => r.userAgent === '*');
-    expect(all?.disallow).toBe('/');
-    expect(all?.allow).toBeUndefined();
-  });
-
-  it('lets the link-preview bots fetch a shared page', async () => {
-    const preview = (await rules()).find((r) => Array.isArray(r.userAgent));
-    expect(preview?.allow).toBe('/');
-    for (const bot of ['facebookexternalhit', 'LinkedInBot', 'Twitterbot', 'WhatsApp']) {
-      expect(preview?.userAgent).toContain(bot);
-    }
+  it('closes the whole site to every crawler, link-preview bots included (2026-12-13)', async () => {
+    const all = await rules();
+    expect(all).toEqual([{ userAgent: '*', disallow: '/' }]);
   });
 
   it('points at no sitemap', async () => {
@@ -40,5 +31,29 @@ describe('no crawler invitations', () => {
   it('serves no sitemap and no llms.txt', () => {
     expect(existsSync(resolve(__dirname, '../src/app/sitemap.ts'))).toBe(false);
     expect(existsSync(resolve(__dirname, '../public/llms.txt'))).toBe(false);
+  });
+
+  it('generates no share card that reads the api', () => {
+    for (const route of ['packages', 'destinations']) {
+      const card = resolve(__dirname, `../src/app/(site)/${route}/[slug]/opengraph-image.tsx`);
+      expect(existsSync(card)).toBe(false);
+    }
+  });
+
+  it('says noindex, nofollow on the package list and every filtered view', async () => {
+    const { metadata } = await import('@/app/(site)/packages/page');
+    expect(metadata.robots).toEqual({ index: false, follow: false });
+  });
+});
+
+describe('no build-time api reads', () => {
+  it('prerenders no package, destination or leader page at build', async () => {
+    for (const mod of [
+      await import('@/app/(site)/packages/[slug]/page'),
+      await import('@/app/(site)/destinations/[slug]/page'),
+      await import('@/app/(site)/leaders/[slug]/page'),
+    ]) {
+      expect(await mod.generateStaticParams()).toEqual([]);
+    }
   });
 });

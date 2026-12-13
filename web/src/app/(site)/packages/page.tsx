@@ -31,17 +31,15 @@ const search = (query: SearchQuery) =>
     revalidate: 86400,
   });
 
-export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
-  const query = parseSearchQuery(await searchParams);
-  return {
-    title: 'Holiday packages',
-    description:
-      'Every Tripsmith trip with real departure dates and per-person prices. Filter by destination, budget, nights, theme and travel month.',
-    // One indexable URL. Filtered views are shareable, but crawlers are pointed at the listing.
-    alternates: { canonical: absolute('/packages') },
-    robots: isFiltered(query) ? { index: false, follow: true } : undefined,
-  };
-}
+export const metadata: Metadata = {
+  title: 'Holiday packages',
+  description:
+    'Every Tripsmith trip with real departure dates and per-person prices. Filter by destination, budget, nights, theme and travel month.',
+  alternates: { canonical: absolute('/packages') },
+  // Every filter combination is its own render (searchParams), so none is for crawlers: the
+  // listing and each filtered view say noindex, nofollow, like the rest of the site.
+  robots: { index: false, follow: false },
+};
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 

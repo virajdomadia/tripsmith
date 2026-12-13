@@ -18,9 +18,6 @@ export async function loadRules(): Promise<Rules | null> {
   }
 }
 
-/** Whether the live api already serves the booking rules (false before V8, or unreachable). */
-export const hasRules = async () => (await loadRules()) !== null;
-
 /** For a page that cannot render without the rules: they, or a clear error for the page's error
  * boundary (never a half-built object from a pre-V8 api). */
 export async function getRules(): Promise<Rules> {

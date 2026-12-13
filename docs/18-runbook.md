@@ -166,8 +166,9 @@ from migrations + seeds (§3).
 
 ## 7. Rolling back a bad deploy
 
-The web prerenders package pages against **whichever api is live**, so order matters. Migrations
-are expand-only (a new column or table, never a drop or rename in the same release), so the
+The web prerenders its index pages (home, /destinations, /leaders, /about) against **whichever
+api is live**, so order matters; package, destination and leader pages render on first visit.
+Migrations are expand-only (a new column or table, never a drop or rename in the same release), so the
 previous api runs on the new schema and there is **no database downgrade** — never run
 `alembic downgrade` on production.
 
