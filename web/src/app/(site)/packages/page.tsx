@@ -23,21 +23,23 @@ import { absolute } from '@/lib/seo/site-url';
 
 type Props = { searchParams: Promise<RawSearchParams> };
 
-/** Cached 60 s per distinct query (the api's own s-maxage); tagged so admin edits (F18) can purge it. */
+/** Cached a day per distinct query (2026-12-09: the Hobby CPU pause); tagged so admin edits (F18) can purge it. */
 const search = (query: SearchQuery) =>
-  api('/packages', { searchParams: toApiSearchParams(query), tags: ['packages'], revalidate: 60 });
+  api('/packages', {
+    searchParams: toApiSearchParams(query),
+    tags: ['packages'],
+    revalidate: 86400,
+  });
 
-export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
-  const query = parseSearchQuery(await searchParams);
-  return {
-    title: 'Holiday packages',
-    description:
-      'Every Tripsmith trip with real departure dates and per-person prices. Filter by destination, budget, nights, theme and travel month.',
-    // One indexable URL. Filtered views are shareable, but crawlers are pointed at the listing.
-    alternates: { canonical: absolute('/packages') },
-    robots: isFiltered(query) ? { index: false, follow: true } : undefined,
-  };
-}
+export const metadata: Metadata = {
+  title: 'Holiday packages',
+  description:
+    'Every Tripsmith trip with real departure dates and per-person prices. Filter by destination, budget, nights, theme and travel month.',
+  alternates: { canonical: absolute('/packages') },
+  // Every filter combination is its own render (searchParams), so none is for crawlers: the
+  // listing and each filtered view say noindex, nofollow, like the rest of the site.
+  robots: { index: false, follow: false },
+};
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 

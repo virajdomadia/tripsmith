@@ -33,7 +33,7 @@ from app.services.booking.settled import Capture, Settled
 from app.services.booking.voucher import BookingFacts, load_booking_facts
 from app.services.email.bookings import send_booking_emails
 from app.services.gst.files import extras_invoice_attachment, invoice_attachment
-from app.services.pdf.voucher import render_voucher, voucher_filename
+from app.services.pdf.names import voucher_filename
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +56,9 @@ class Notify:
 async def voucher_attachment(facts: BookingFacts, settings: Settings) -> EmailAttachment | None:
     """The voucher PDF for the confirmation email, or None (logged) — never raises. R17 asks
     < 3 s and a render is ~0.2 s, so `PDF_RENDER_TIMEOUT` (V7) only catches a stuck thread."""
+    # fpdf2 loads on the first render, not on every cold start
+    from app.services.pdf.voucher import render_voucher
+
     try:
         pdf = await asyncio.wait_for(
             asyncio.to_thread(

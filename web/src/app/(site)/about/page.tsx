@@ -13,9 +13,9 @@ import { api } from '@/lib/api';
 import { BUSINESS } from '@/lib/business';
 import { absolute } from '@/lib/seo/site-url';
 
-// ISR: served from Vercel's CDN, rebuilt at most hourly or when the api purges a tag — a visit
+// ISR: served from Vercel's CDN, rebuilt at most daily or when the api purges a tag — a visit
 // (or a monitor's ping) costs no function time. Vercel builds need the api (API_URL).
-export const revalidate = 3600;
+export const revalidate = 86400;
 
 export const metadata: Metadata = {
   title: 'About',
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
 };
 
 export default async function AboutPage() {
-  const { stats } = await api('/home', { tags: ['home'], revalidate: 3600 });
+  const { stats } = await api('/home', { tags: ['home'], revalidate: 86400 });
   const facts = [
     [String(stats.packages), 'trips we run'],
     [String(stats.destinations), 'destinations we know'],

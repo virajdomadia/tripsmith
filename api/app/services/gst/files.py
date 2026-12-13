@@ -3,6 +3,7 @@ transaction, then render with no connection held — the voucher's pattern (B7).
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,12 +18,26 @@ from app.services.booking.changes import departure_dates
 from app.services.booking.voucher import load_booking_facts, offline_reference
 from app.services.format import inr, long_date
 from app.services.gst.documents import NO_DOCUMENT, DocRef, issue, off_the_bill
-from app.services.pdf.gst import GstFacts, gst_filename, render_gst_document
+from app.services.pdf.names import gst_filename
+
+if TYPE_CHECKING:
+    from app.services.pdf.gst import GstFacts
 
 log = logging.getLogger(__name__)
 
 
-async def gst_facts(db: AsyncSession, ref: str, doc: DocRef) -> GstFacts:
+def render_gst_document(facts: "GstFacts") -> bytes:
+    """pdf/gst.py's renderer, imported on the first render: fpdf2 and fontTools cost about a
+    second of CPU, and a cold start that serves no PDF should not pay it."""
+    from app.services.pdf.gst import render_gst_document as render
+
+    return render(facts)
+
+
+async def gst_facts(db: AsyncSession, ref: str, doc: DocRef) -> "GstFacts":
+    # fpdf2 loads on the first render, not on every cold start
+    from app.services.pdf.gst import GstFacts
+
     try:
         booking = (await db.execute(select(Booking).where(Booking.ref == ref))).scalar_one()
         facts = await load_booking_facts(db, ref)

@@ -22,7 +22,7 @@ from app.services.analytics import ist_today
 from app.services.auth.sessions import open_session
 from app.services.booking.sweep import Swept, sweep_bookings
 from app.services.booking.voucher import load_booking_facts
-from app.services.pdf.voucher import voucher_filename
+from app.services.pdf.names import voucher_filename
 from tests.razorpay_fake import FakeRazorpay
 from tests.test_auth import with_cookie
 from tests.test_booking_orders import SOON, seats_left, seeded

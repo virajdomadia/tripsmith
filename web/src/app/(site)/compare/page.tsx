@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   title: 'Compare trips',
   description:
     'Up to three Tripsmith trips side by side: prices, dates, stays and what is included.',
-  robots: { index: false, follow: true },
+  robots: { index: false, follow: false },
 };
 
 /** `/compare?p=a,b,c` (R39, P1b, mockup Compare A · Sticky table): rendered from the URL alone.

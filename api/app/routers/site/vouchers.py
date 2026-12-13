@@ -29,8 +29,7 @@ from app.services.auth.deps import current_session, is_read_only
 from app.services.booking import trip_pack
 from app.services.booking.voucher import HAS_VOUCHER, link_is_valid, load_booking_facts
 from app.services.gst.files import document_pdf
-from app.services.pdf.trip_pack import render_trip_pack, trip_pack_filename
-from app.services.pdf.voucher import render_voucher, voucher_filename
+from app.services.pdf.names import trip_pack_filename, voucher_filename
 
 DocumentKey = Annotated[
     str,
@@ -52,6 +51,9 @@ router = APIRouter(tags=["public"])
 
 
 async def _voucher(db: AsyncSession, ref: str, settings: Settings) -> Response:
+    # fpdf2 loads on the first render, not on every cold start
+    from app.services.pdf.voucher import render_voucher
+
     try:
         facts = await load_booking_facts(db, ref)
     finally:
@@ -128,6 +130,9 @@ async def get_trip_pack_pdf(
 ) -> Response:
     """P10 (R48): the customer's copy once the pack is open (the download counts as reading
     it); the owner's preview at any time, marked as one while the pack is still locked."""
+    # fpdf2 loads on the first render, not on every cold start
+    from app.services.pdf.trip_pack import render_trip_pack
+
     if session is None:
         raise ApiError("unauthorized", "Sign in to continue")
     owner = session.user.role == UserRole.OWNER

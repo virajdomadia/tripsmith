@@ -26,7 +26,7 @@ async function packageName(slug: string | undefined): Promise<string | undefined
       await api('/packages/{slug}', {
         params: { slug },
         tags: [`package:${slug}`],
-        revalidate: 3600,
+        revalidate: 86400,
       })
     ).name;
   } catch {

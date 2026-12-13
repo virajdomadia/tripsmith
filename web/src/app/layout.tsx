@@ -31,6 +31,9 @@ export const metadata: Metadata = {
   icons: { icon: '/favicon.svg' },
   openGraph: OPEN_GRAPH,
   twitter: { card: 'summary_large_image' },
+  // 2026-12-09: kept out of search on purpose (see app/robots.ts). A page's own `robots`
+  // replaces this one, and every page that sets one also says `index: false, follow: false`.
+  robots: { index: false, follow: false },
 };
 
 // Route groups own their chrome: (site) renders the public header/footer, (admin) the owner shell.

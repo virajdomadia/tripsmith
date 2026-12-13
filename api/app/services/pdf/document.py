@@ -9,18 +9,17 @@ DM Sans has no ★ ✓ ✕ either — those are drawn, never typed.
 
 import logging
 import math
-from pathlib import Path
 
 from fpdf import FPDF, XPos, YPos
 from fpdf.drawing_primitives import DeviceRGB
 
 from app.business import BUSINESS
+from app.services.pdf.names import FONTS_DIR
 
 # fpdf2 subsets the embedded fonts with fontTools, which logs every glyph table at INFO — about
 # 150 lines per PDF in the Vercel logs, burying the request's own lines. Warnings still show.
 logging.getLogger("fontTools").setLevel(logging.WARNING)
 
-FONTS_DIR = Path(__file__).resolve().parents[3] / "assets" / "fonts"
 # fpdf2 styles are only B/I, so each weight the site uses is its own family.
 WEIGHTS = {"": "Regular", "SB": "SemiBold", "B": "Bold", "XB": "ExtraBold"}
 MARGIN = 18.0

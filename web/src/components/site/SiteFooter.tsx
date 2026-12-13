@@ -24,7 +24,7 @@ const POLICIES: Links = [
 /** The footer never breaks a page: no api (CI builds, outages) → no destination links. */
 async function destinationLinks(): Promise<Links> {
   try {
-    const { items } = await api('/destinations', { tags: ['destinations'], revalidate: 3600 });
+    const { items } = await api('/destinations', { tags: ['destinations'], revalidate: 86400 });
     return items.map((d) => [`/destinations/${d.slug}`, d.name] as const);
   } catch {
     return [];

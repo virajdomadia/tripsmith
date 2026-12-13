@@ -29,7 +29,7 @@ A real product, not a CRUD demo. It has a public catalog that is fast and indexa
         ┌─────────────────────────────────┐        Razorpay
         │  api — FastAPI (Python 3.12)    │ ◀────▶ orders · payments · links · refunds (httpx)
         │  routers → services → models    │ ◀────  POST /webhooks/razorpay (signed)
-        │                                 │        upkeep on demand; weekly keep-awake only
+        │                                 │        upkeep on demand; no scheduled jobs   
         └───┬─────────┬─────────┬─────────┘
             │         │         │
        PostgreSQL  Vercel    Gmail SMTP · Upstash
@@ -165,14 +165,14 @@ The AI concierge (rows C1–C6, 2026-11-12 → 14):
 | Public   | Home, destinations index + detail, package listing with faceted search (destination, theme, month, nights, budget, sort), package detail (gallery + lightbox, day-by-day itinerary, departures with live seat counts, occupancy pricing, FAQ), about, contact, three policy pages |
 | Convert  | Enquiry form (standard or customised) with no-JS fallback, honeypot + dedupe + rate limit, owner and visitor emails, itinerary PDF attached, WhatsApp CTAs everywhere, thanks page                                                                                                |
 | Admin    | Dashboard (enquiry and view trends, top packages, upcoming departures), package editor (itinerary, departures, hotels, FAQ, gallery with drag-reorder), destination editor, enquiry inbox with filters, notes, status and CSV export                                              |
-| Under it | Generated OG cards per package, sitemap + robots + JSON-LD, itinerary PDFs cached in Blob, page-view beacon, Lighthouse a11y 100 on every page, CSP and friends on both origins                                                                                                   |
+| Under it | One site-wide OG card, robots.txt closed to every bot + noindex (2026-12-09, 2026-12-13), JSON-LD, itinerary PDFs cached in Blob, page-view beacon, Lighthouse a11y 100 on every page, CSP and friends on both origins                                                                                                   |
 
 ## In this repo
 
 ```
 web/        Next.js 15 (App Router, TypeScript, Tailwind 4, pnpm)
   src/app/          (site)/ public pages + account/ · (admin)/ owner area · api/ + enquire/ + revalidate/ route handlers
-                    sitemap.ts · robots.ts · opengraph-image.tsx per detail route · middleware.ts
+                    robots.ts · opengraph-image.tsx (site card) · middleware.ts
   src/components/   site/ (home, package, destinations, enquiry, whatsapp) · admin/ · ui/ (shadcn)
   src/lib/          api.ts (typed client) · api-types.ts (generated) · seo/ · og/ · admin/ · business.ts
   tests/            95 vitest files (707 tests)

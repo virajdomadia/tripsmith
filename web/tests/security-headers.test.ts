@@ -93,6 +93,11 @@ describe('security headers', () => {
     expect(all['permissions-policy']).not.toContain('interest-cohort');
   });
 
+  it('keeps every page and file out of search (2026-12-09, see app/robots.ts)', async () => {
+    const all = await headers();
+    expect(all['x-robots-tag']).toBe('noindex, nofollow');
+  });
+
   it('leaves HSTS to the platform and hides the framework banner', async () => {
     // Vercel already sends `Strict-Transport-Security: max-age=63072000; includeSubDomains;
     // preload` on every response (verified on production in H4). Setting it here too would

@@ -32,7 +32,7 @@ from app.infra.db import get_session
 from app.infra.ratelimit import RateLimiter
 from app.middleware import HEAD_STATE_KEY
 from app.services.catalog.reads import get_package
-from app.services.pdf.itinerary import pdf_filename
+from app.services.pdf.names import pdf_filename
 from app.services.pdf.service import PdfService
 
 router = APIRouter(tags=["public"])

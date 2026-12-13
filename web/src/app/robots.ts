@@ -1,21 +1,20 @@
 import type { MetadataRoute } from 'next';
-import { absolute } from '@/lib/seo/site-url';
 
 /**
- * `/robots.txt` (H1, R13).
+ * `/robots.txt`: crawlers stay out (2026-12-09).
  *
- * The owner shell and the api proxy are disallowed because there is nothing there for a crawler:
- * `/admin/*` answers a redirect to the login page and `/api/*` answers JSON. Both are already
- * gated — this is tidiness, not a security control, and nothing secret is named here.
+ * Tripsmith is a portfolio project: people reach it from the portfolio link, not from search.
+ * Before this, search, AI and SEO crawlers were almost all of its traffic (6 human package views
+ * in 22 days against ~3,700 api requests), and each visit to an expired page woke the Python api
+ * from cold. Those cold starts used most of the Vercel Hobby account's 4 h Fluid Active CPU, and
+ * the account was paused for 30 days. So every crawler is asked to stay out, there is no sitemap,
+ * and the root layout plus `next.config.ts` send `noindex`.
  *
- * `/enquiry/thanks` is deliberately **not** disallowed. It carries `robots: noindex` in its own
- * metadata, and a crawler has to fetch a page to read that: disallowing it would leave the URL
- * eligible for listing (reference number in the query string and all) with no way to learn that
- * it should be dropped. Crawlable and noindex beats blocked and unknowable.
+ * No exceptions, link-preview bots included (2026-12-13): a shared link shows no card. The
+ * per-package and per-destination share cards are gone too; each one woke the api.
+ *
+ * This is a request, not a lock: a bot that ignores it is the Vercel Firewall's job.
  */
 export default function robots(): MetadataRoute.Robots {
-  return {
-    rules: [{ userAgent: '*', allow: '/', disallow: ['/admin', '/api'] }],
-    sitemap: absolute('/sitemap.xml'),
-  };
+  return { rules: { userAgent: '*', disallow: '/' } };
 }

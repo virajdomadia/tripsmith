@@ -14,16 +14,12 @@ from app.services.format import meals_label
 from app.services.pdf.itinerary import (
     GALLERY_CELL,
     HERO_SIZE,
-    PDF_PREFIX,
     _Itinerary,
-    pdf_filename,
-    pdf_pathname,
-    pdf_prefix,
-    pdf_version,
     prepare_cover,
     prepare_gallery_image,
     render_itinerary,
 )
+from app.services.pdf.names import PDF_PREFIX, pdf_filename, pdf_pathname, pdf_prefix, pdf_version
 from tests.pdf_fixture import package
 
 PHOTOS = Path(__file__).resolve().parents[1] / "content" / "photos" / "goa"
@@ -294,10 +290,10 @@ def test_day_chips_never_split_across_pages() -> None:
 
 
 def test_the_renderer_hash_covers_formatters_and_fonts() -> None:
-    from app.services.pdf import itinerary
+    from app.services.pdf import names as pdf_names
 
-    names = {p.name for p in itinerary._RENDERER_SOURCES}
+    names = {p.name for p in pdf_names._RENDERER_SOURCES}
     assert names == {"itinerary.py", "document.py", "format.py"}
-    assert all(p.is_file() for p in itinerary._RENDERER_SOURCES)
-    assert len(list(itinerary.FONTS_DIR.glob("*.ttf"))) >= 4  # DM Sans, four weights
-    assert re.fullmatch(r"[0-9a-f]{64}", itinerary._RENDERER)
+    assert all(p.is_file() for p in pdf_names._RENDERER_SOURCES)
+    assert len(list(pdf_names.FONTS_DIR.glob("*.ttf"))) >= 4  # DM Sans, four weights
+    assert re.fullmatch(r"[0-9a-f]{64}", pdf_names._RENDERER)

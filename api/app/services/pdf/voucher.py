@@ -37,10 +37,6 @@ def _clip(d: Document, text: str, w: float) -> str:
     return text.rstrip() + "…"
 
 
-def voucher_filename(ref: str) -> str:
-    return f"Tripsmith-{ref}-voucher.pdf"
-
-
 class _Voucher:
     def __init__(self, facts: BookingFacts, site_url: str, whatsapp_number: str) -> None:
         self.f = facts

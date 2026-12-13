@@ -6,8 +6,7 @@ import { BestMonths } from '@/components/site/destinations/BestMonths';
 import { DestinationHero } from '@/components/site/destinations/DestinationHero';
 import { PackageCard } from '@/components/site/PackageCard';
 import { Prose } from '@/components/site/Prose';
-import { api } from '@/lib/api';
-import { cheapest, loadDestination, REVALIDATE_SECONDS } from '@/lib/catalog';
+import { cheapest, loadDestination } from '@/lib/catalog';
 import { inr, isPriced, monthRange, priceOrOnRequest } from '@/lib/format';
 import { breadcrumbJsonLd } from '@/lib/seo/breadcrumb-jsonld';
 import { destinationJsonLd } from '@/lib/seo/destination-jsonld';
@@ -18,20 +17,13 @@ type Params = { slug: string };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Prerender every destination with live trips; an unreachable api at build means "none". */
+/**
+ * Nothing is prerendered at build (2026-12-13): each build-time fetch woke the live api from cold
+ * on the deploy runner. Every page renders on its first visit, then ISR keeps it for a day (admin
+ * edits purge its tag straight away).
+ */
 export async function generateStaticParams(): Promise<Params[]> {
-  try {
-    const { items } = await api('/destinations', {
-      tags: ['destinations'],
-      revalidate: REVALIDATE_SECONDS,
-    });
-    return items.map((d) => ({ slug: d.slug }));
-  } catch (err) {
-    console.warn(
-      `generateStaticParams: api unreachable, prerendering no destinations (${String(err)})`,
-    );
-    return [];
-  }
+  return [];
 }
 
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {
@@ -43,7 +35,6 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
     title: `${d.name} holiday packages — ${trips}${isPriced(from) ? ` from ${inr(from)}` : ''}`,
     description: `${d.tagline}. Best ${monthRange(d.bestMonths)}. ${d.packages.map((p) => p.name).join(', ')} — real departure dates and per-person prices.`,
     alternates: { canonical: absolute(`/destinations/${d.slug}`) },
-    // The image is the generated card from ./opengraph-image.tsx (F13), added by Next.
     openGraph: pageOpenGraph({
       title: d.name,
       description: d.tagline,

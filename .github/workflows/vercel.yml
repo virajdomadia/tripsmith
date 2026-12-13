@@ -19,14 +19,15 @@ env:
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
   VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
   NEXT_TELEMETRY_DISABLED: '1'
-  # retries any failure, incl. a brief 404 while the domain switches to the new deployment
-  SMOKE: curl --fail --silent --show-error --max-time 30 --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null
+  # retries any failure, incl. a brief 404 while the domain switches to the new deployment.
+  # The user agent is the Vercel firewall's one bypass for its challenge of non-browser clients.
+  SMOKE: curl -A virajdomadia-deploy-smoke --fail --silent --show-error --max-time 30 --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null
 
 jobs:
   api:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'schedule')
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -42,13 +43,19 @@ jobs:
       - run: npm install --global vercel@52.2.1
       - run: vercel pull --yes --environment=production --token="${{ secrets.VERCEL_TOKEN }}"
       - run: vercel build --prod --token="${{ secrets.VERCEL_TOKEN }}"
+      # Vercel bundles no .pyc and the function's disk is read-only, so without this every cold start
+      # recompiles every imported module (about half its CPU). Needs setup-python's 3.12 above, the
+      # function's runtime version; the script fails the run if they differ.
+      - name: Ship compiled bytecode (cold starts skip recompiling)
+        run: python scripts/vercel_pyc.py
       - run: vercel deploy --prebuilt --archive=tgz --prod --token="${{ secrets.VERCEL_TOKEN }}"
       - name: Smoke test (api + database)
         run: $SMOKE https://tripsmith-api.virajdomadia.com/health/ready
 
   # v4 deployment gates (04 §v4.8), on every production deploy: the SDK's own client, legacy and
   # 2026-07-28 modes, lists the tools and the prompt and runs a catalogue query on the live api.
-  # Proves the lifespan entered the session manager on Vercel and the production Host is allowed.
+  # Proves the first /mcp request starts the session manager on Vercel (in the lifespan's task
+  # group, services/mcp/endpoint.py) and the production Host is allowed.
   # Its own job, so an MCP failure turns the run red without holding back the web deploy.
   mcp:
     needs: api
@@ -81,9 +88,9 @@ jobs:
           test -n "$NEXT_PUBLIC_DEMO_EMAIL" || { echo "NEXT_PUBLIC_DEMO_EMAIL is not set on the web"; exit 1; }
           jar="$RUNNER_TEMP/jar"
           body=$(jq -n --arg e "$NEXT_PUBLIC_DEMO_EMAIL" --arg p "$NEXT_PUBLIC_DEMO_PASSWORD" '{email: $e, password: $p}')
-          curl --fail --silent --show-error --max-time 30 --retry 3 --retry-all-errors -c "$jar"             -H 'Content-Type: application/json' -d "$body" "$API/auth/login" -o /dev/null
-          session=$(curl --fail --silent --show-error --max-time 30 -b "$jar" "$API/auth/session")
-          curl --silent --max-time 30 -b "$jar" -X POST "$API/auth/logout" -o /dev/null || true
+          curl -A virajdomadia-deploy-smoke --fail --silent --show-error --max-time 30 --retry 3 --retry-all-errors -c "$jar"             -H 'Content-Type: application/json' -d "$body" "$API/auth/login" -o /dev/null
+          session=$(curl -A virajdomadia-deploy-smoke --fail --silent --show-error --max-time 30 -b "$jar" "$API/auth/session")
+          curl -A virajdomadia-deploy-smoke --silent --max-time 30 -b "$jar" -X POST "$API/auth/logout" -o /dev/null || true
           echo "$session" | jq '{role: .user.role, readOnly}'
           test "$(echo "$session" | jq -r '.readOnly')" = true || { echo "::error::The demo owner can write to production"; exit 1; }
 

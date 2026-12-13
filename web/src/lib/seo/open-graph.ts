@@ -13,8 +13,9 @@ import { absolute } from '@/lib/seo/site-url';
  * per segment, and a file image only attaches in its own segment. So:
  *   - a page with no `opengraph-image` of its own (every index and legal page) sets no
  *     `openGraph` at all, and inherits the root object + the site card (app/opengraph-image.tsx);
- *   - a page with its own card (packages/[slug], destinations/[slug]) uses `pageOpenGraph`, and
- *     Next adds that segment's card to it.
+ *   - a page that sets its own og:title / og:url (packages/[slug], destinations/[slug],
+ *     leaders/[slug]) uses `pageOpenGraph`, with no image: their generated cards were removed on
+ *     2026-12-13 (every bot is kept out, and each card woke the api).
  */
 export const OPEN_GRAPH = {
   siteName: 'Tripsmith',
@@ -40,7 +41,7 @@ export function siteCardOpenGraph(path: string): NonNullable<Metadata['openGraph
   };
 }
 
-/** `openGraph` for a page that ships its own `opengraph-image` (see above). */
+/** `openGraph` for a page with its own title and URL, and no card (see above). */
 export function pageOpenGraph({
   title,
   description,

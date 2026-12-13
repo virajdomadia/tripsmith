@@ -5,8 +5,7 @@ import { JsonLd } from '@/components/seo/JsonLd';
 import { Container } from '@/components/site/Container';
 import { LeaderAvatar } from '@/components/site/LeaderAvatar';
 import { PackageCard } from '@/components/site/PackageCard';
-import { api } from '@/lib/api';
-import { loadLeader, REVALIDATE_SECONDS } from '@/lib/catalog';
+import { loadLeader } from '@/lib/catalog';
 import { shortDate } from '@/lib/format';
 import { breadcrumbJsonLd } from '@/lib/seo/breadcrumb-jsonld';
 import { leaderJsonLd } from '@/lib/seo/leader-jsonld';
@@ -18,16 +17,13 @@ type Params = { slug: string };
 const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Prerender every switched-on leader from ONE list read (build-time fetches stay light); an
- *  unreachable api at build means "none" — they render on first request instead. */
+/**
+ * Nothing is prerendered at build (2026-12-13): each build-time fetch woke the live api from cold
+ * on the deploy runner. Every page renders on its first visit, then ISR keeps it for a day (admin
+ * edits purge its tag straight away).
+ */
 export async function generateStaticParams(): Promise<Params[]> {
-  try {
-    const { items } = await api('/leaders', { tags: ['leaders'], revalidate: REVALIDATE_SECONDS });
-    return items.map((l) => ({ slug: l.slug }));
-  } catch (err) {
-    console.warn(`generateStaticParams: api unreachable, prerendering no leaders (${String(err)})`);
-    return [];
-  }
+  return [];
 }
 
 export async function generateMetadata({ params }: { params: Promise<Params> }): Promise<Metadata> {

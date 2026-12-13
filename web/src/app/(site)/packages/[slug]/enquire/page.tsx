@@ -23,7 +23,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
     title: `Enquire · ${pkg.name}`,
     description: `Ask about ${pkg.name} — a person calls you back within 2 hours, ${BUSINESS.hours}.`,
     alternates: { canonical: absolute(`/packages/${pkg.slug}/enquire`) },
-    robots: { index: false },
+    robots: { index: false, follow: false },
   };
 }
 
