@@ -26,6 +26,14 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def render_gst_document(facts: "GstFacts") -> bytes:
+    """pdf/gst.py's renderer, imported on the first render: fpdf2 and fontTools cost about a
+    second of CPU, and a cold start that serves no PDF should not pay it."""
+    from app.services.pdf.gst import render_gst_document as render
+
+    return render(facts)
+
+
 async def gst_facts(db: AsyncSession, ref: str, doc: DocRef) -> "GstFacts":
     # fpdf2 loads on the first render, not on every cold start
     from app.services.pdf.gst import GstFacts
@@ -131,8 +139,6 @@ async def document_pdf(
     only — never the issue and its commit."""
     doc = await issue(db, ref, key, may_issue=may_issue)
     facts = await gst_facts(db, ref, doc)
-    from app.services.pdf.gst import render_gst_document
-
     render = asyncio.to_thread(render_gst_document, facts)
     pdf = await (asyncio.wait_for(render, timeout) if timeout else render)
     return pdf, gst_filename(ref, doc.number or key)
