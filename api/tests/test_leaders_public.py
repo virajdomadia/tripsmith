@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Departure, Package, Review, TripLeader
 from app.services.catalog import reads
-from app.services.pdf.itinerary import pdf_version
+from app.services.pdf.names import pdf_version
 from tests.test_booking_orders import SOON, seeded
 from tests.test_reviews import extra_review
 

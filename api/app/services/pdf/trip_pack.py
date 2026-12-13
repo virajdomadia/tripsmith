@@ -50,10 +50,6 @@ class PackSheet:
     preview: bool = False  # the owner's copy before it opens (P10b)
 
 
-def trip_pack_filename(ref: str) -> str:
-    return f"Tripsmith-{ref}-trip-pack.pdf"
-
-
 def _time(t: dt.time | None) -> str:
     return t.strftime("%H:%M") if t else ""
 

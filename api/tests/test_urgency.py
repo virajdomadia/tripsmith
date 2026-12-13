@@ -27,7 +27,7 @@ from app.services.catalog.availability import Availability
 from app.services.catalog.pricing import badge_for
 from app.services.catalog.urgency import Proof
 from app.services.email.send import is_seed_address
-from app.services.pdf.itinerary import pdf_version
+from app.services.pdf.names import pdf_version
 from scripts.seed import UrgencySeed, seed_urgency
 from tests import pdf_fixture
 from tests.test_booking_orders import dep

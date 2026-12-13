@@ -62,10 +62,6 @@ class GstFacts:
     date_change: str | None = None
 
 
-def gst_filename(ref: str, number: str) -> str:
-    return f"Tripsmith-{ref}-{number.replace('/', '-')}.pdf"
-
-
 def _money(paise: int) -> str:
     rupees, p = divmod(paise, 100)
     return f"{inr(rupees)}.{p:02d}"

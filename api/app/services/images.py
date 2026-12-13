@@ -1,12 +1,11 @@
 """Validate and normalise an image upload before it reaches Blob (06 C3; F17 covers, F20 galleries).
 
-Pure and synchronous — call it via `asyncio.to_thread` from a request.
+Pure and synchronous — call it via `asyncio.to_thread` from a request. Pillow is imported on the
+first upload, not on every cold start of the api.
 """
 
 import io
 from dataclasses import dataclass
-
-from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.schemas.meta import IMAGE_MAX_BYTES
 
@@ -33,6 +32,8 @@ class PreparedImage:
 
 
 def prepare_image(data: bytes, content_type: str) -> PreparedImage:
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
     if content_type not in ALLOWED:
         raise ImageError("Upload a JPG, PNG or WEBP image")
     if len(data) > MAX_BYTES:

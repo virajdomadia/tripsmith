@@ -12,6 +12,7 @@ end their transaction, then hand the plain model in.
 
 import asyncio
 import logging
+from collections.abc import Sequence
 
 import httpx
 
@@ -19,20 +20,30 @@ from app.config import Settings
 from app.infra.email import EmailAttachment
 from app.infra.storage import BlobStore
 from app.schemas.catalog import PackageDetail
-from app.services.pdf.itinerary import (
-    GALLERY_MAX,
-    pdf_filename,
-    pdf_pathname,
-    pdf_prefix,
-    pdf_version,
-    render_itinerary,
-)
+from app.services.pdf.names import GALLERY_MAX, pdf_filename, pdf_pathname, pdf_prefix, pdf_version
 
 log = logging.getLogger(__name__)
 
 COVER_TIMEOUT = 5.0
 COVER_MAX_BYTES = 6_000_000
 PDF_CONTENT_TYPE = "application/pdf"
+
+
+def render_itinerary(
+    pkg: PackageDetail,
+    *,
+    cover: bytes | None,
+    gallery: Sequence[bytes] = (),
+    site_url: str,
+    whatsapp_number: str,
+) -> bytes:
+    """itinerary.py's renderer, imported on the first render: fpdf2, fontTools and Pillow cost
+    about a second of CPU, and a cold start that serves no PDF should not pay it."""
+    from app.services.pdf.itinerary import render_itinerary as render
+
+    return render(
+        pkg, cover=cover, gallery=gallery, site_url=site_url, whatsapp_number=whatsapp_number
+    )
 
 
 class PdfService:
