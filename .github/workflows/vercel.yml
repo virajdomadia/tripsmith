@@ -42,6 +42,11 @@ jobs:
       - run: npm install --global vercel@52.2.1
       - run: vercel pull --yes --environment=production --token="${{ secrets.VERCEL_TOKEN }}"
       - run: vercel build --prod --token="${{ secrets.VERCEL_TOKEN }}"
+      # Vercel bundles no .pyc and the function's disk is read-only, so without this every cold start
+      # recompiles every imported module (about half its CPU). Needs setup-python's 3.12 above, the
+      # function's runtime version; the script fails the run if they differ.
+      - name: Ship compiled bytecode (cold starts skip recompiling)
+        run: python scripts/vercel_pyc.py
       - run: vercel deploy --prebuilt --archive=tgz --prod --token="${{ secrets.VERCEL_TOKEN }}"
       - name: Smoke test (api + database)
         run: $SMOKE https://tripsmith-api.virajdomadia.com/health/ready
