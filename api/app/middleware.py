@@ -171,6 +171,9 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     # alike. `interest-cohort` is left out — FLoC is gone and browsers log it as unrecognized.
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
     (b"cross-origin-opener-policy", b"same-origin"),
+    # 2026-12-09/13: no bot or crawler is wanted on the api (each visit was a cold start's CPU).
+    # public/robots.txt asks them to stay out, served by Vercel's CDN before the function runs.
+    (b"x-robots-tag", b"noindex, nofollow"),
 )
 
 

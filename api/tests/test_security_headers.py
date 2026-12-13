@@ -16,6 +16,7 @@ BASELINE = {
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "x-frame-options": "DENY",
+    "x-robots-tag": "noindex, nofollow",
 }
 
 
@@ -50,6 +51,7 @@ async def test_unhandled_500s_carry_the_headers_too(client: AsyncClient) -> None
     res = await client.get("/packages")
     assert res.status_code == 500 and res.json()["error"]["code"] == "internal"
     assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["x-robots-tag"] == "noindex, nofollow"
     assert "default-src 'none'" in res.headers["content-security-policy"]
 
 
