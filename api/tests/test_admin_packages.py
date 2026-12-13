@@ -441,7 +441,10 @@ async def test_update_replaces_the_itinerary_and_keeps_departure_ids(
         itinerary=[day(1), day(2)],
         departures=[
             {**departure(id=kept.id, date=kept.date.isoformat()), "priceDoublePaise": 1_111_100},
-            departure(date=soon(120).isoformat(), priceDoublePaise=1_999_900),
+            # a day past the kept one: soon(120) can fall on a seeded departure date
+            departure(
+                date=(kept.date + dt.timedelta(days=1)).isoformat(), priceDoublePaise=1_999_900
+            ),
         ],
     )
     out = await svc.update_package(db, pkg.id, body)
