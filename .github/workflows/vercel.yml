@@ -54,7 +54,8 @@ jobs:
 
   # v4 deployment gates (04 §v4.8), on every production deploy: the SDK's own client, legacy and
   # 2026-07-28 modes, lists the tools and the prompt and runs a catalogue query on the live api.
-  # Proves the lifespan entered the session manager on Vercel and the production Host is allowed.
+  # Proves the first /mcp request starts the session manager on Vercel (in the lifespan's task
+  # group, services/mcp/endpoint.py) and the production Host is allowed.
   # Its own job, so an MCP failure turns the run red without holding back the web deploy.
   mcp:
     needs: api

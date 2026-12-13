@@ -4,8 +4,9 @@ The SDK's Streamable HTTP endpoint is added to the existing FastAPI app as one r
 in the same Vercel function behind the same middleware. Stateless with JSON responses: every tool
 is request/response, so no session store and no server-to-client stream.
 
-The SDK's session manager must run for the endpoint to work, and a sub-app's lifespan never runs,
-so `app.main.lifespan` enters it (`app.state.mcp_session_manager`).
+The SDK's session manager must run for the endpoint to work, and a sub-app's lifespan never runs.
+Since 2026-12-13 this module is imported on the first MCP request, not at startup: `endpoint.py`
+holds `/mcp`, calls `build` then, and starts the manager in a task group `app.main.lifespan` owns.
 
 4.0.2: the tools come from `services/mcp/adapter.py` (over the chat's tool registry). Each call
 gets its own database session, committed only by `submit_enquiry` (confirmEnquiry, 4.1b): the
@@ -47,6 +48,8 @@ from mcp.types import (
 from mcp.types import Tool as MCPTool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.requests import Request
+from starlette.routing import Route
+from starlette.types import ASGIApp
 
 from app.config import Settings
 from app.infra.client_ip import client_ip
@@ -308,10 +311,11 @@ def _result(payload: dict[str, Any]) -> CallToolResult:
     )
 
 
-def mount(
+def build(
     app: FastAPI, settings: Settings, environ: Mapping[str, str]
-) -> StreamableHTTPSessionManager:
-    """Add POST/GET/DELETE /mcp to `app`; return the session manager the lifespan must run."""
+) -> tuple[StreamableHTTPSessionManager, ASGIApp]:
+    """The SDK's /mcp endpoint for `app`, and the session manager that must run for it to work
+    (`endpoint.LazyMcp` calls this on the first MCP request)."""
     server = TripsmithServer(app)
     sub = server.streamable_http_app(
         streamable_http_path=PATH,
@@ -323,9 +327,11 @@ def mount(
             allowed_origins=allowed_origins(environ),
         ),
     )
-    # Without auth the SDK app is exactly one route; take it, not a Mount (no /mcp/ redirect).
-    app.router.routes.extend(sub.routes)
-    return server.session_manager
+    # Without auth the SDK app is exactly one route; take its endpoint, not a Mount.
+    (route,) = sub.routes
+    if not isinstance(route, Route) or route.path != PATH:  # an SDK change; fail loudly
+        raise RuntimeError(f"Unexpected MCP SDK route: {route!r}")
+    return server.session_manager, route.app
 
 
 def _version() -> str:
