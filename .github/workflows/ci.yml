@@ -76,10 +76,12 @@ jobs:
       - run: uv run --directory api ruff format --check .
       - run: uv run --directory api pyright
       # Review 2026-11-27 (M3): the locked production dependencies, any known advisory fails.
+      # GHSA-rr9w-vmjp-9cg9 (2026-12-27): Pillow's ImageMath, which the api never uses; no fixed release
+      # yet (13.0.0 is the latest). Remove the ignore once one is out.
       - name: pip-audit (production lock)
         run: |
           uv export --directory api --frozen --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/req.txt"
-          uvx pip-audit==2.9.0 -r "$RUNNER_TEMP/req.txt" --disable-pip --no-deps
+          uvx pip-audit==2.9.0 -r "$RUNNER_TEMP/req.txt" --disable-pip --no-deps --ignore-vuln GHSA-rr9w-vmjp-9cg9
       - run: uv run --directory api pytest
       # v4 4.0.5: the MCP server under a real ASGI server and real sockets, driven by the SDK's own
       # client (legacy and 2026-07-28 modes), on its own freshly migrated and seeded database.
