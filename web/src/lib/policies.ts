@@ -41,9 +41,8 @@ export const POLICY_SLUGS = [
 const V5 = '2026-10-23';
 /** The scheduled jobs (reminders, nightly deletes) went: terms and privacy changed. */
 const LEAN = '2026-11-04';
-/** MCP 4.1b: enquiries sent from an AI assistant (ChatGPT, Claude) on /privacy (after the
- *  2026-11-14 v3-close AI concierge section). */
-const ASSISTANT = '2026-11-29';
+/** Vercel Speed Insights on /privacy (after the 2026-11-29 AI assistant enquiries). */
+const SPEED = '2026-12-19';
 
 /** The title, switcher label, summary and date of each page — what metadata needs, no rules. */
 export const POLICY_HEADS: Record<PolicySlug, Omit<PolicyDoc, 'slug' | 'blocks'>> = {
@@ -58,7 +57,7 @@ export const POLICY_HEADS: Record<PolicySlug, Omit<PolicyDoc, 'slug' | 'blocks'>
     short: 'Privacy',
     summary:
       'What we collect when you enquire, book or chat, why, who sees it, and how to delete it.',
-    updated: ASSISTANT,
+    updated: SPEED,
   },
   'cancellation-policy': {
     title: 'Cancellation & refunds',
@@ -199,7 +198,7 @@ export function policies(rules: Rules): Record<PolicySlug, PolicyDoc> {
         p: [
           `The site sets no advertising cookies. It sets two of its own: when you sign in, a session cookie that keeps you signed in for ${retention.sessionDays} days; and, only if an enquiry sent without JavaScript fails, a ${DRAFT_COOKIE_OPTIONS.maxAge / 60}-minute cookie holding what you typed so the form can be filled in again.`,
           'Your browser also keeps, for the life of the tab, the packages in your compare tray, the email you just booked with (to fill in the sign-in form), and which package pages you have already viewed, so a refresh is not counted twice. Trips you save with the heart are kept in your browser’s local storage: as a guest until you sign in (they then move to your account), and while signed in as a copy of your list, so the hearts show at once (signing out removes that copy). Clearing your browser’s site data removes both.',
-          'Vercel Web Analytics counts page visits without cookies and without identifying you. The map on our contact page is embedded from Google Maps and may set its own cookies when you interact with it.',
+          'Vercel Web Analytics counts page visits and Vercel Speed Insights measures how fast pages load, both without cookies and without identifying you. The map on our contact page is embedded from Google Maps and may set its own cookies when you interact with it.',
         ],
       },
       {

@@ -1,7 +1,7 @@
-import { Analytics } from '@vercel/analytics/next';
 import type { Metadata } from 'next';
 import { DM_Sans } from 'next/font/google';
 import './globals.css';
+import { PageAnalytics } from '@/components/PageAnalytics';
 import { OPEN_GRAPH } from '@/lib/seo/open-graph';
 import { SITE_URL } from '@/lib/seo/site-url';
 
@@ -42,7 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={dmSans.variable}>
       <body>
         {children}
-        <Analytics />
+        <PageAnalytics />
       </body>
     </html>
   );

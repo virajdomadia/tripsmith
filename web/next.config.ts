@@ -91,7 +91,7 @@ const nextConfig: NextConfig = {
     deviceSizes: [640, 828, 1080, 1200, 1920],
     imageSizes: [128, 256, 384],
     remotePatterns: [
-      { protocol: 'https', hostname: 'qa4fjgb7n4mzmz5g.public.blob.vercel-storage.com' },
+      { protocol: 'https', hostname: 'hbnvvfapmfj5g527.public.blob.vercel-storage.com' },
       // scripts/seed.py --local (any port: `--local-base-url` lets a worktree api run beside
       // :8000) — dev-only: never allow a `localhost` image source in the prod allow-list.
       ...(process.env.VERCEL ? [] : [{ protocol: 'http' as const, hostname: 'localhost' }]),
